@@ -93,7 +93,8 @@ export function watchHousehold(hid, ym, on, onErr) {
     onSnapshot(col(hid, 'fixed'), (s) => on('fixed', list(s)), onErr),
     onSnapshot(col(hid, 'goals'), (s) => on('goals', list(s)), onErr),
     onSnapshot(col(hid, 'yearly'), (s) => on('yearly', list(s)), onErr),
-    onSnapshot(col(hid, 'sources'), (s) => on('sources', list(s)), onErr)
+    onSnapshot(col(hid, 'sources'), (s) => on('sources', list(s)), onErr),
+    onSnapshot(col(hid, 'yearlyPays'), (s) => on('yearlyPays', list(s)), onErr)
   ];
   return () => subs.forEach((u) => u());
 }
@@ -107,8 +108,8 @@ export async function monthData(hid, ym) {
   return { entries: list(e), payments: list(p) };
 }
 export async function allData(hid) {
-  const [e, p] = await Promise.all([getDocs(col(hid, 'entries')), getDocs(col(hid, 'payments'))]);
-  return { entries: list(e), payments: list(p) };
+  const [e, p, y] = await Promise.all([getDocs(col(hid, 'entries')), getDocs(col(hid, 'payments')), getDocs(col(hid, 'yearlyPays'))]);
+  return { entries: list(e), payments: list(p), yearlyPays: list(y) };
 }
 
 // ---- writes -------------------------------------------------------------
@@ -120,14 +121,19 @@ export const deleteEntry = (hid, id) => deleteDoc(doc(db, 'households', hid, 'en
 export const saveItem = (hid, kind, id, data) => (id ? updateDoc(doc(db, 'households', hid, kind, id), data) : addDoc(col(hid, kind), { ...data, createdAt: serverTimestamp() }));
 export const deleteItem = (hid, kind, id) => deleteDoc(doc(db, 'households', hid, kind, id));
 
-/** Tick off a fixed payment; a savings transfer also adds to its goal. */
+/** Tick off a fixed payment; a savings transfer also adds to its goal; a yearly set-aside is stored on its own. */
 export async function markPaid(hid, ym, line, amount, by) {
+  const paidAt = new Date().toISOString().slice(0, 10);
+  if (line.kind === 'yearly') {
+    return setDoc(doc(db, 'households', hid, 'yearlyPays', `${ym}_${line.yearlyId}`), { month: ym, yearlyId: line.yearlyId, amount, by, paidAt });
+  }
   const b = writeBatch(db);
   b.set(doc(db, 'households', hid, 'payments', `${ym}_${line.id}`), { month: ym, fixedId: line.id, amount, by, paidAt: new Date().toISOString().slice(0, 10), goalId: line.goalId || null });
   if (line.goalId) b.update(doc(db, 'households', hid, 'goals', line.goalId), { saved: increment(amount) });
   await b.commit();
 }
 export async function unmarkPaid(hid, ym, line) {
+  if (line.kind === 'yearly') return deleteDoc(doc(db, 'households', hid, 'yearlyPays', `${ym}_${line.yearlyId}`));
   const b = writeBatch(db);
   b.delete(doc(db, 'households', hid, 'payments', `${ym}_${line.id}`));
   if (line.goalId) b.update(doc(db, 'households', hid, 'goals', line.goalId), { saved: increment(-line.amount) });

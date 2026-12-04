@@ -28,9 +28,10 @@ const db = {
     { id: 'g2', name: 'Poduszka finansowa', target: 30000, saved: 12300, monthly: 1000, dueDay: 25, deadline: null }
   ],
   yearly: [
-    { id: 'y1', name: 'Ubezpieczenie auta', annual: 2400, dueMonth: 3 },
+    { id: 'y1', name: 'Ubezpieczenie auta', annual: 2400, dueMonth: 3, startMonth: '2026-11' },
     { id: 'y2', name: 'Ubezpieczenie mieszkania', annual: 480, dueMonth: 1 }
   ],
+  yearlyPays: [],
   sources: [{ id: 's1', name: 'Wypłata', amount: 25000, currency: 'DKK', payDay: 1 }]
 };
 window.__db = db;
@@ -40,7 +41,7 @@ const emit = () => {
   on('entries', db.entries.filter((e) => e.month === ym));
   on('payments', db.payments.filter((p) => p.month === ym));
   on('foreign', db.entries.filter((e) => ['DKK', 'EUR'].includes(e.currency)));
-  for (const k of ['fixed', 'goals', 'yearly', 'sources']) on(k, db[k]);
+  for (const k of ['fixed', 'goals', 'yearly', 'sources', 'yearlyPays']) on(k, db[k]);
 };
 let id = 100;
 export const auth = {};
@@ -58,14 +59,14 @@ export const setLimit = async (h, c, v) => { db.house.limits[c] = v; listeners.h
 export const renameHousehold = async () => {};
 export const watchHousehold = (hid, m, on) => { ym = m; listeners.on = on; setTimeout(emit, 0); return () => {}; };
 export const monthData = async (hid, m) => ({ entries: db.entries.filter((e) => e.month === m), payments: db.payments.filter((p) => p.month === m) });
-export const allData = async () => ({ entries: db.entries, payments: db.payments });
+export const allData = async () => ({ entries: db.entries, payments: db.payments, yearlyPays: db.yearlyPays });
 export const addEntry = async (h, d) => { db.entries.push({ id: 'n' + id++, ...d }); emit(); };
 export const setEntry = async (h, i, d) => { if (!db.entries.find((e) => e.id === i)) db.entries.push({ id: i, ...d }); emit(); };
 export const updateEntry = async (h, i, d) => { Object.assign(db.entries.find((e) => e.id === i), d); emit(); };
 export const deleteEntry = async (h, i) => { db.entries = db.entries.filter((e) => e.id !== i); emit(); };
 export const saveItem = async (h, k, i, d) => { if (i) Object.assign(db[k].find((x) => x.id === i), d); else db[k].push({ id: 'n' + id++, ...d }); emit(); };
 export const deleteItem = async (h, k, i) => { db[k] = db[k].filter((x) => x.id !== i); emit(); };
-export const markPaid = async (h, m, line, amount, by) => { db.payments.push({ id: m + '_' + line.id, month: m, fixedId: line.id, amount, by, paidAt: '2026-12-04', goalId: line.goalId }); if (line.goalId) db.goals.find((g) => g.id === line.goalId).saved += amount; emit(); };
-export const unmarkPaid = async (h, m, line) => { db.payments = db.payments.filter((p) => !(p.month === m && p.fixedId === line.id)); emit(); };
+export const markPaid = async (h, m, line, amount, by) => { if (line.kind === 'yearly') { db.yearlyPays.push({ id: m + '_' + line.yearlyId, month: m, yearlyId: line.yearlyId, amount, by, paidAt: '2026-12-04' }); emit(); return; } db.payments.push({ id: m + '_' + line.id, month: m, fixedId: line.id, amount, by, paidAt: '2026-12-04', goalId: line.goalId }); if (line.goalId) db.goals.find((g) => g.id === line.goalId).saved += amount; emit(); };
+export const unmarkPaid = async (h, m, line) => { if (line.kind === 'yearly') { db.yearlyPays = db.yearlyPays.filter((p) => !(p.month === m && p.yearlyId === line.yearlyId)); emit(); return; } db.payments = db.payments.filter((p) => !(p.month === m && p.fixedId === line.id)); emit(); };
 export const saveGoal = async (h, i, g) => { if (i) Object.assign(db.goals.find((x) => x.id === i), g); else db.goals.push({ id: 'n' + id++, ...g }); emit(); };
 export const deleteGoal = async (h, i) => { db.goals = db.goals.filter((g) => g.id !== i); emit(); };

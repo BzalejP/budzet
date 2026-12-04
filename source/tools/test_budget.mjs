@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as B from '../src/budget.js';
+const round = (n) => Math.round(n * 100) / 100;
 
 // dates
 assert.equal(B.dueDate('2027-02', 31), '2027-02-28');
@@ -29,19 +30,20 @@ const s = B.monthSummary({
   ],
   fixed: [f('czynsz', 6, 2400, 'Mieszkanie'), f('prad', 15, 210), { ...f('old', 1, 50), active: false }],
   payments: [{ fixedId: 'prad', amount: 199.99 }],
-  yearly: [{ annual: 2400, dueMonth: 3 }],
+  yearly: [{ id: 'y1', annual: 2400, dueMonth: 3, name: 'Auto', startMonth: '2026-11' }],
+  yearlyPays: [],
   limits: { Jedzenie: 100, Zdrowie: 200 }
 });
 assert.equal(s.income, 14300);
-assert.equal(s.spent, 100 + 2400 + 199.99 + 200);
-assert.equal(s.left, 14300 - 2899.99);
-assert.equal(s.lines.length, 2);
+assert.equal(s.spent, 100 + 2400 + 199.99 + 400); // Nov set-aside not ticked -> rolls into Dec
+assert.equal(s.left, round(14300 - 3099.99));
+assert.equal(s.lines.length, 3);
 assert.equal(s.lines[0].id, 'czynsz'); // open before paid
-assert.equal(s.open, 1);
+assert.equal(s.open, 2);
 const food = s.cats.find((c) => c.key === 'Jedzenie');
 assert.equal(food.limitTone, 'soon'); // 100 of 100 -> at the limit, not over
 assert.ok(s.cats.find((c) => c.key === 'Zdrowie' && c.value === 0));
-assert.ok(s.cats.find((c) => c.key === 'Koszty roczne' && c.value === 200));
+assert.ok(s.cats.find((c) => c.key === 'Koszty roczne' && c.value === 400));
 assert.ok(Math.abs(s.cats.reduce((a, c) => a + c.pct, 0) - 1) < 1e-9);
 
 // pots
@@ -52,10 +54,26 @@ assert.deepEqual(B.pots([
   { kind: 'income', currency: 'PLN', amount: 5 }
 ]), { DKK: 21879.5 });
 
-// yearly reserve: due in March, now December -> 9 months set aside
-const r = B.yearlyReserve({ annual: 2400, dueMonth: 3 }, '2026-12');
-assert.equal(r.saved, 1800); assert.equal(r.monthly, 200);
-assert.equal(B.yearlyReserve({ annual: 2400, dueMonth: 12 }, '2026-12').dueNow, true);
+// yearly reserve counts real set-asides in the current cycle (Apr..Dec for a March bill)
+const ypays = [{ yearlyId: 'y1', month: '2026-03', amount: 200 }, { yearlyId: 'y1', month: '2026-04', amount: 200 }, { yearlyId: 'y1', month: '2026-12', amount: 400 }];
+const r = B.yearlyReserve({ id: 'y1', annual: 2400, dueMonth: 3 }, '2026-12', ypays);
+assert.equal(r.saved, 600); assert.equal(r.monthly, 200);
+assert.equal(B.yearlyReserve({ id: 'y1', annual: 2400, dueMonth: 12 }, '2026-12', ypays).dueNow, true);
+assert.equal(B.yearlyReserve({ id: 'y1', annual: 2400, dueMonth: 12 }, '2026-12', ypays).saved, 800); // Jan..Dec cycle: 200+200+400
+
+// yearly set-aside lines and rollover
+const Y = { id: 'y1', name: 'Auto', annual: 1200, dueMonth: 3, startMonth: '2026-10' };
+let L = B.yearlyLine(Y, [], '2026-12', today);
+assert.equal(L.amount, 300); assert.equal(L.rolledIn, 200); assert.equal(L.tone, 'later');
+L = B.yearlyLine(Y, [{ month: '2026-10', amount: 100 }, { month: '2026-11', amount: 100 }], '2026-12', today);
+assert.equal(L.amount, 100); assert.equal(L.rolledIn, 0);
+L = B.yearlyLine(Y, [], '2026-11', today); // past month, not ticked: counts 0 there, rolled on
+assert.equal(L.tone, 'rolled'); assert.equal(L.amount, 0); assert.equal(L.shown, 200);
+L = B.yearlyLine(Y, [{ month: '2026-12', amount: 300 }], '2026-12', today);
+assert.equal(L.paid, true); assert.equal(L.amount, 300);
+assert.equal(B.yearlyLine(Y, [], '2026-09', today), null); // before it was added
+assert.equal(B.yearlyLine({ ...Y, startMonth: undefined }, [], '2026-12', today).amount, 100); // old items start now
+assert.equal(B.yearlyLine(Y, [{ month: '2026-10', amount: 500 }], '2026-12', today), null); // paid ahead
 
 // goals
 assert.equal(B.goalProgress({ target: 8000, saved: 4500, monthly: 500, deadline: '2027-07' }, '2026-12').tone, 'ok');

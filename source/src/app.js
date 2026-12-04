@@ -14,7 +14,7 @@ const st = {
   user: null, email: '', verified: false, authReady: false,
   households: null, hid: null,
   ym: ymOf(new Date()), tab: 'start',
-  d: { entries: [], payments: [], foreign: [], fixed: [], goals: [], yearly: [], sources: [] },
+  d: { entries: [], payments: [], foreign: [], fixed: [], goals: [], yearly: [], sources: [], yearlyPays: [] },
   loaded: new Set(), cmp: null, potRates: {}, histFilter: 'all',
   rv: { code: 'DKK', range: '6M', series: null, loading: false, error: null },
   authMode: 'login', authError: '', busy: false
@@ -121,7 +121,7 @@ function monthSwitch() {
 
 const summary = () => monthSummary({
   ym: st.ym, today: todayIso(), entries: st.d.entries, fixed: st.d.fixed, payments: st.d.payments,
-  yearly: st.d.yearly, limits: house()?.limits || {}
+  yearly: st.d.yearly, yearlyPays: st.d.yearlyPays, limits: house()?.limits || {}
 });
 
 // ================================================================ START
@@ -164,18 +164,20 @@ function startView() {
 function checklistRow(l) {
   const ym = st.ym, cur = todayIso().slice(0, 7);
   let status, tone;
-  if (l.paid) { status = `Zapłacone · ${shortDate(l.paidAt || l.due)}`; tone = 'green'; }
+  if (l.paid) { status = `${l.kind === 'yearly' ? 'Odłożone' : 'Zapłacone'} · ${shortDate(l.paidAt || l.due)}`; tone = 'green'; }
+  else if (l.tone === 'rolled') { status = 'Przeniesione na następny miesiąc'; tone = 'muted'; }
   else if (l.tone === 'over') { status = ym < cur ? 'Niepotwierdzone' : `Po terminie · ${shortDate(l.due)}`; tone = 'red'; }
   else if (l.tone === 'soon') { status = l.days === 0 ? 'Dziś' : l.days === 1 ? `Jutro · ${shortDate(l.due)}` : `Za ${l.days} dni · ${shortDate(l.due)}`; tone = 'amber'; }
   else { status = `Do ${shortDate(l.due)}`; tone = 'muted'; }
+  if (!l.paid && l.tone !== 'rolled' && l.rolledIn > 0) status += ` · w tym ${money(l.rolledIn, 'PLN', 0)} z poprzednich miesięcy`;
   const label = (l.paid ? 'Cofnij zapłatę: ' : 'Oznacz jako zapłacone: ') + l.name;
-  return `<div class="row ${l.paid ? 'done' : ''}">
+  return `<div class="row ${l.paid || l.tone === 'rolled' ? 'done' : ''}">
     <button class="check ${l.paid ? 'on' : ''} ${l.tone === 'over' ? 'over' : ''}" data-act="pay" data-id="${esc(l.id)}" aria-label="${esc(label)}">${l.paid ? I.tick : ''}</button>
     <button class="grow" data-act="pay" data-id="${esc(l.id)}" style="background:none;border:0;padding:0;text-align:left">
       <span class="name">${catDot(l.category)}<span class="txt">${esc(l.name)}</span></span>
       <span class="status ${tone}">${status}</span>
     </button>
-    <div class="right"><span class="amt">${l.paid ? '' : '≈ '}${money(l.amount)}</span><span class="sub">${l.paid ? 'zapłacono' : 'oczekiwana'}</span></div>
+    <div class="right"><span class="amt">${l.paid || l.kind === 'yearly' ? '' : '≈ '}${money(l.tone === 'rolled' ? l.shown : l.amount)}</span><span class="sub">${l.paid ? (l.kind === 'yearly' ? 'odłożono' : 'zapłacono') : l.kind === 'yearly' ? 'do odłożenia' : 'oczekiwana'}</span></div>
   </div>`;
 }
 
@@ -212,6 +214,8 @@ function historyView() {
   let items = [];
   for (const e of st.d.entries) items.push({ type: 'entry', date: e.date, e });
   for (const p of st.d.payments) items.push({ type: 'pay', date: p.paidAt || `${st.ym}-01`, p, f: fixedBy[p.fixedId] });
+  const yearlyBy = Object.fromEntries(st.d.yearly.map((y) => [y.id, y]));
+  for (const p of st.d.yearlyPays.filter((x) => x.month === st.ym)) items.push({ type: 'pay', date: p.paidAt || `${st.ym}-01`, p: { ...p, fixedId: 'yr_' + p.yearlyId }, f: { name: 'Odłożone: ' + (yearlyBy[p.yearlyId]?.name || 'koszt roczny'), category: YEARLY_CAT.key } });
   const f = st.histFilter;
   items = items.filter((it) => f === 'all'
     || (f === 'expense' && (it.type === 'pay' || it.e.kind === 'expense'))
@@ -233,7 +237,7 @@ function historyView() {
       const name = it.f?.name || 'Koszt stały', cat = it.f?.category || 'Inne';
       return `<button class="row button" data-act="pay" data-id="${esc(it.p.fixedId)}">
         <span class="chip-ico" style="color:var(--c-${catCss(cat)})"><i></i></span>
-        <span class="grow"><span class="name"><span class="txt">${esc(name)}</span></span><span class="sub">${esc(cat)} · stała</span></span>
+        <span class="grow"><span class="name"><span class="txt">${esc(name)}</span></span><span class="sub">${esc(cat)}${cat === YEARLY_CAT.key ? '' : ' · stała'}</span></span>
         <span class="right"><span class="amt">−${money(it.p.amount)}</span><span class="sub">${who(it.p.by)}</span></span></button>`;
     }
     const e = it.e;
@@ -287,7 +291,7 @@ async function loadCompare() {
   const spentOf = async (m) => {
     const d = await S.monthData(hid, m);
     if (!d.entries.length && !d.payments.length) return false; // the app wasn't used that month
-    return monthSummary({ ym: m, today: todayIso(), entries: d.entries, fixed: st.d.fixed, payments: d.payments, yearly: st.d.yearly }).spent;
+    return monthSummary({ ym: m, today: todayIso(), entries: d.entries, fixed: st.d.fixed, payments: d.payments, yearly: st.d.yearly, yearlyPays: st.d.yearlyPays }).spent;
   };
   try {
     const [prev, ly] = await Promise.all([spentOf(addMonths(ym, -1)), spentOf(addMonths(ym, -12))]);
@@ -309,17 +313,17 @@ function goalsView() {
     </button>`;
   }).join('');
   const y = [...st.d.yearly].sort((a, b) => a.dueMonth - b.dueMonth).map((x) => {
-    const r = yearlyReserve(x, st.ym);
+    const r = yearlyReserve(x, st.ym, st.d.yearlyPays);
     return `<button class="row button" data-act="edit-yearly" data-id="${esc(x.id)}" style="flex-direction:column;align-items:stretch;gap:10px">
       <div style="display:flex;justify-content:space-between;gap:8px"><span class="name"><span class="txt">${esc(x.name)}</span></span><span class="amt">${money(x.annual, 'PLN', 0)} / rok</span></div>
       <div class="bar thin"><div style="width:${(r.pct * 100).toFixed(0)}%;background:var(--c-roczne)"></div></div>
-      <div class="split muted" style="font-size:12px"><span>${money(r.monthly, 'PLN', 0)} / mies. · odłożone ${money(r.saved, 'PLN', 0)}</span><span>${r.dueNow ? '<b class="amber">płatne w tym miesiącu</b>' : 'płatne w ' + monthNameLoc(x.dueMonth)}</span></div>
+      <div class="split muted" style="font-size:12px"><span>${money(r.monthly, 'PLN', 0)} / mies. · odłożone ${money(r.saved, 'PLN', 0)} z ${money(x.annual, 'PLN', 0)}</span><span>${r.dueNow ? '<b class="amber">płatne w tym miesiącu</b>' : 'płatne w ' + monthNameLoc(x.dueMonth)}</span></div>
     </button>`;
   }).join('');
   return `
     <div class="page-head"><h1 class="title">Cele</h1><button class="btn ghost small" data-act="edit-goal">+ Nowy cel</button></div>
     <div class="grid-2">${g || '<div class="card"><div class="empty">Nie masz jeszcze celów oszczędnościowych.</div></div>'}</div>
-    <div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Koszty roczne</h2><span class="muted" style="font-size:13px">Odkładane co miesiąc, liczone jako wydatek</span></div>
+    <div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Koszty roczne</h2><span class="muted" style="font-size:13px">Co miesiąc na liście „Do zapłaty”; nieodłożona kwota przechodzi na kolejny miesiąc</span></div>
       <button class="btn ghost small" data-act="edit-yearly">+ Dodaj</button></div>
     <div class="card list">${y || '<div class="empty">Dodaj np. ubezpieczenie auta, a aplikacja rozłoży je na 12 miesięcy.</div>'}</div>`;
 }
@@ -555,19 +559,21 @@ async function updateEntryHint() {
 function paySheet(id) {
   const line = summary().lines.find((l) => l.id === id);
   if (!line) return;
+  if (line.tone === 'rolled') { toast('Ta kwota przeszła na następny miesiąc'); return; }
+  const yr = line.kind === 'yearly';
   if (line.paid) {
-    openSheet('Cofnąć zapłatę?', `<p class="note">${esc(line.name)}: ${money(line.amount)} zapłacone ${shortDate(line.paidAt || line.due)}. Po cofnięciu pozycja wróci na listę „Do zapłaty”.</p>${actions('Cofnij zapłatę')}`, async () => {
+    openSheet(yr ? 'Cofnąć odłożenie?' : 'Cofnąć zapłatę?', `<p class="note">${esc(line.name)}: ${money(line.amount)} ${yr ? 'odłożone' : 'zapłacone'} ${shortDate(line.paidAt || line.due)}. Po cofnięciu pozycja wróci na listę „Do zapłaty”.</p>${actions(yr ? 'Cofnij odłożenie' : 'Cofnij zapłatę')}`, async () => {
       await S.unmarkPaid(st.hid, st.ym, line); closeSheet(); toast('Cofnięto');
     });
     return;
   }
   openSheet(line.name, `
-    <div class="amount-wrap"><span class="label">Zapłacona kwota</span><div class="amount-input"><label class="visually-hidden" for="p-amt">Kwota</label><input id="p-amt" name="amount" inputmode="decimal" value="${num(line.expected).replace(/ /g, '')}" autofocus><span>zł</span></div>
-    <div class="hint">Oczekiwano ${money(line.expected)} · termin ${shortDate(line.due)}</div></div>
-    ${actions('Zapłacone')}`, async () => {
+    <div class="amount-wrap"><span class="label">${yr ? 'Odłożona kwota' : 'Zapłacona kwota'}</span><div class="amount-input"><label class="visually-hidden" for="p-amt">Kwota</label><input id="p-amt" name="amount" inputmode="decimal" value="${num(line.expected).replace(/ /g, '')}" autofocus><span>zł</span></div>
+    <div class="hint">${yr ? `Do odłożenia ${money(line.expected)}${line.rolledIn > 0 ? `, w tym ${money(line.rolledIn)} z poprzednich miesięcy` : ''}. Jeśli odłożysz mniej, reszta przejdzie na następny miesiąc.` : `Oczekiwano ${money(line.expected)} · termin ${shortDate(line.due)}`}</div></div>
+    ${actions(yr ? 'Odłożone' : 'Zapłacone')}`, async () => {
     const amount = parseAmount(formVal('amount'));
     if (!(amount >= 0) || Number.isNaN(amount)) return sheetError('Wpisz poprawną kwotę.');
-    await S.markPaid(st.hid, st.ym, line, amount, st.email); closeSheet(); toast('Zapłacone');
+    await S.markPaid(st.hid, st.ym, line, amount, st.email); closeSheet(); toast(yr ? 'Odłożone' : 'Zapłacone');
   });
 }
 
@@ -688,12 +694,14 @@ function yearlySheet(id) {
       <div class="field"><label for="y-amt">Kwota roczna (zł)</label><input class="input" id="y-amt" name="annual" inputmode="decimal" value="${y ? num(y.annual, 0).replace(/ /g, '') : ''}"></div>
       <div class="field"><label for="y-month">Płatne w</label><select class="input" id="y-month" name="dueMonth">${MONTHS.map((m, i) => `<option value="${i + 1}" ${(y?.dueMonth || 3) === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     </div>
-    <p class="note">Co miesiąc 1/12 tej kwoty liczy się jako wydatek („Koszty roczne”), więc miesiąc płatności nie jest szokiem.</p>
+    <p class="note">Co miesiąc 1/12 tej kwoty pojawia się na liście „Do zapłaty” do odłożenia. Jeśli jej nie odhaczysz, przechodzi na następny miesiąc i się sumuje.</p>
     ${actions(y ? 'Zapisz' : 'Dodaj', y ? '<button type="button" class="btn block danger" data-act="delete-yearly" data-id="' + esc(y.id) + '">Usuń</button>' : '')}`, async () => {
     const name = formVal('name').trim(), annual = parseAmount(formVal('annual'));
     if (!name) return sheetError('Wpisz nazwę.');
     if (!(annual > 0)) return sheetError('Wpisz kwotę roczną.');
-    await S.saveItem(st.hid, 'yearly', y?.id, { name, annual, dueMonth: parseInt(formVal('dueMonth'), 10) });
+    const data = { name, annual, dueMonth: parseInt(formVal('dueMonth'), 10) };
+    if (!y) data.startMonth = todayIso().slice(0, 7); // set-asides (and rollover) count from the month it was added
+    await S.saveItem(st.hid, 'yearly', y?.id, data);
     closeSheet(); toast('Zapisano');
   });
 }
@@ -706,12 +714,14 @@ function confirmSheet(title, text, label, fn) {
 // ---- export
 async function exportCsv() {
   toast('Przygotowuję plik…');
-  const { entries, payments } = await S.allData(st.hid);
+  const { entries, payments, yearlyPays } = await S.allData(st.hid);
+  const yearlyBy = Object.fromEntries(st.d.yearly.map((y) => [y.id, y]));
   const fixedBy = Object.fromEntries(st.d.fixed.map((f) => [f.id, f]));
   const kindPl = { expense: 'Wydatek', income: 'Przychód', exchange: 'Wymiana' };
   const rows = [['Data', 'Rodzaj', 'Kategoria', 'Opis', 'Kwota', 'Waluta', 'Kwota PLN', 'Kurs', 'Kurs NBP', 'Dodał(a)']];
   for (const e of entries) rows.push([e.date, kindPl[e.kind] || e.kind, e.category || '', e.note || '', e.amount, e.currency, e.pln, e.rate ?? '', e.nbpRate ?? '', e.by || '']);
   for (const p of payments) { const f = fixedBy[p.fixedId]; rows.push([p.paidAt || p.month + '-01', 'Koszt stały', f?.category || '', f?.name || '', p.amount, 'PLN', p.amount, 1, '', p.by || '']); }
+  for (const p of yearlyPays) rows.push([p.paidAt || p.month + '-01', 'Koszt roczny (odłożone)', YEARLY_CAT.key, yearlyBy[p.yearlyId]?.name || '', p.amount, 'PLN', p.amount, 1, '', p.by || '']);
   rows.splice(1, rows.length - 1, ...rows.slice(1).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
   const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' });
   const name = `budzet-${todayIso()}.csv`;
@@ -769,7 +779,7 @@ function render() {
 function openHousehold(hid) {
   if (unsubHouse) unsubHouse();
   st.hid = hid; localStorage.setItem('hid', hid);
-  st.d = { entries: [], payments: [], foreign: [], fixed: [], goals: [], yearly: [], sources: [] };
+  st.d = { entries: [], payments: [], foreign: [], fixed: [], goals: [], yearly: [], sources: [], yearlyPays: [] };
   st.loaded = new Set();
   unsubHouse = S.watchHousehold(hid, st.ym, (k, v) => {
     st.d[k] = v; st.loaded.add(k);

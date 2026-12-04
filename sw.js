@@ -1,6 +1,6 @@
 // Minimal service worker: makes the app installable and keeps the shell
 // loading fast. Data always comes live from Firebase and NBP (network-first).
-const CACHE = 'budzet-v2';
+const CACHE = 'budzet-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

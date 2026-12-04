@@ -59,6 +59,19 @@ with sync_playwright() as p:
     pg.wait_for_timeout(300)
     assert pg.evaluate("window.__db.goals.find(g => g.id === 'g1').saved === 5000"), 'goal not increased'
     pg.screenshot(path=f'{OUT}/phone_start_after.png', full_page=True)
+    # Yearly set-aside: Nov not ticked -> Dec shows 200 + 200 rolled over; tick 300 -> 100 stays owed
+    assert pg.is_visible('.row:has-text("Odłóż: Ubezpieczenie auta") >> text=400,00'), 'rollover amount missing'
+    pg.screenshot(path=f'{OUT}/phone_yearly_line.png', full_page=True)
+    pg.click('.row:has-text("Odłóż: Ubezpieczenie auta") .check')
+    pg.fill('#p-amt', '300')
+    pg.screenshot(path=f'{OUT}/phone_yearly_sheet.png')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.yearlyPays.some(p => p.yearlyId === 'y1' && p.amount === 300 && p.month === '2026-12')"), 'yearly set-aside not saved'
+    pg.click('[data-act="month"][data-step="1"] >> visible=true'); pg.wait_for_timeout(300)
+    assert pg.is_visible('.row:has-text("Odłóż: Ubezpieczenie auta") >> text=300,00'), 'January should show 200 + 100 rolled'
+    pg.screenshot(path=f'{OUT}/phone_january.png', full_page=True)
+    pg.click('[data-act="month"][data-step="-1"] >> visible=true'); pg.wait_for_timeout(300)
     # Exchange with comparison hint
     pg.click('.mobile-only[data-act="add"]')
     pg.click('.sheet [data-mode="exchange"]')

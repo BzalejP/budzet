@@ -52,9 +52,36 @@ export function fixedLine(fixed, payment, ym, today) {
 }
 const base = (f) => ({ id: f.id, name: f.name, category: f.category, expected: f.expected, goalId: f.goalId || null, dueDay: f.dueDay });
 
+/**
+ * Monthly set-aside for a yearly cost, as a checklist line due on the last day of the month.
+ * Whatever wasn't ticked off in earlier months rolls over into this month's amount.
+ * In a past month an unticked set-aside counts 0 there, because it moved on to the next month.
+ * `pays` are this item's set-aside payments ({month, amount, paidAt}) from all months.
+ */
+export function yearlyLine(y, pays, ym, today) {
+  const nowYm = today.slice(0, 7);
+  const start = y.startMonth || nowYm;
+  if (ym < start) return null;
+  const monthly = y.annual / 12;
+  const months = monthsBetween(start, ym) + 1;
+  const paidBefore = pays.filter((p) => p.month < ym).reduce((s, p) => s + p.amount, 0);
+  const owed = round2(monthly * months - paidBefore);
+  const due = `${ym}-${pad(daysInMonth(ym))}`;
+  const common = { id: 'yr_' + y.id, yearlyId: y.id, kind: 'yearly', name: 'Odłóż: ' + y.name, category: YEARLY_CAT.key, due, dueDay: daysInMonth(ym), goalId: null };
+  const own = pays.find((p) => p.month === ym);
+  if (own) return { ...common, expected: owed, paid: true, amount: own.amount, tone: 'done', paidAt: own.paidAt };
+  if (owed <= 0.004) return null; // already set aside in advance
+  const rolled = round2(owed - monthly);
+  if (ym < nowYm) return { ...common, expected: owed, rolledIn: rolled > 0 ? rolled : 0, paid: false, amount: 0, shown: owed, tone: 'rolled' };
+  const days = dayDiff(today, due);
+  const tone = ym > nowYm ? 'later' : days <= 3 ? 'soon' : 'later';
+  return { ...common, expected: owed, rolledIn: rolled > 0 ? rolled : 0, paid: false, amount: owed, tone, days };
+}
+export const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number); const [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
+
 /** Checklist order: overdue first, then by due date; paid ones at the bottom. */
 export function sortChecklist(lines) {
-  const rank = { over: 0, soon: 1, later: 2, done: 3 };
+  const rank = { over: 0, soon: 1, later: 2, done: 3, rolled: 4 };
   return [...lines].sort((a, b) => rank[a.tone] - rank[b.tone] || a.due.localeCompare(b.due) || a.name.localeCompare(b.name, 'pl'));
 }
 
@@ -62,11 +89,14 @@ export function sortChecklist(lines) {
 /**
  * Everything the Start screen needs for one month.
  * entries: that month's entries; fixed: active fixed items; payments: that month's payments;
- * yearly: yearly costs (each counts annual/12 every month).
+ * yearly: yearly costs; yearlyPays: their set-aside payments from all months.
  */
-export function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], limits = {} }) {
+export function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {} }) {
   const payBy = Object.fromEntries(payments.map((p) => [p.fixedId, p]));
-  const lines = sortChecklist(fixed.filter((f) => f.active !== false).map((f) => fixedLine(f, payBy[f.id], ym, today)));
+  const lines = sortChecklist([
+    ...fixed.filter((f) => f.active !== false).map((f) => fixedLine(f, payBy[f.id], ym, today)),
+    ...yearly.map((y) => yearlyLine(y, yearlyPays.filter((p) => p.yearlyId === y.id), ym, today)).filter(Boolean)
+  ]);
 
   const byCat = {};
   const add = (cat, v) => { byCat[cat] = round2((byCat[cat] || 0) + v); };
@@ -75,9 +105,8 @@ export function monthSummary({ ym, today, entries = [], fixed = [], payments = [
     if (e.kind === 'income') income += e.pln;
     else if (e.kind === 'expense') add(e.category || 'Inne', e.pln);
   }
-  for (const l of lines) add(l.category || 'Inne', l.amount);
+  for (const l of lines) if (l.amount > 0) add(l.category || 'Inne', l.amount);
   const yearlyMonthly = round2(yearly.reduce((s, y) => s + y.annual / 12, 0));
-  if (yearlyMonthly > 0) add(YEARLY_CAT.key, yearlyMonthly);
 
   const spent = round2(Object.values(byCat).reduce((s, v) => s + v, 0));
   income = round2(income);
@@ -98,7 +127,7 @@ export function monthSummary({ ym, today, entries = [], fixed = [], payments = [
     income, spent, left: round2(income - spent),
     usedPct: income > 0 ? Math.min(spent / income, 1) : (spent > 0 ? 1 : 0),
     cats, lines,
-    open: lines.filter((l) => !l.paid).length,
+    open: lines.filter((l) => !l.paid && l.tone !== 'rolled').length,
     yearlyMonthly
   };
 }
@@ -123,11 +152,13 @@ export function pots(foreignEntries) {
 
 // ---- yearly costs ------------------------------------------------------
 /** How much of a yearly cost is already set aside, counted from the month after it was last paid. */
-export function yearlyReserve(y, ym) {
+export function yearlyReserve(y, ym, pays = []) {
   const [, m] = ym.split('-').map(Number);
   const since = ((m - y.dueMonth) % 12 + 12) % 12; // months since the last due month
-  const monthly = y.annual / 12;
-  return { monthly: round2(monthly), saved: round2(since === 0 ? y.annual : monthly * since), pct: since === 0 ? 1 : since / 12, dueNow: since === 0 };
+  // The cycle that this year's bill is paid from: the 12 months up to and including the due month.
+  const cycleStart = addMonths(ym, -(since === 0 ? 11 : since - 1));
+  const saved = round2(pays.filter((p) => p.yearlyId === y.id && p.month >= cycleStart && p.month <= ym).reduce((s, p) => s + p.amount, 0));
+  return { monthly: round2(y.annual / 12), saved, pct: Math.min(saved / y.annual, 1), dueNow: since === 0 };
 }
 
 // ---- savings goals ----------------------------------------------------
