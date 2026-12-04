@@ -50,7 +50,18 @@ export function fixedLine(fixed, payment, ym, today) {
   else tone = 'later';
   return { ...base(fixed, due), paid: false, amount: fixed.expected, tone, due, days };
 }
-const base = (f) => ({ id: f.id, name: f.name, category: f.category, expected: f.expected, goalId: f.goalId || null, dueDay: f.dueDay });
+const base = (f) => ({ id: f.id, name: f.name, category: f.category, expected: f.expected, goalId: f.goalId || null, dueDay: f.dueDay, kind: f.kind || 'fixed', endMonth: f.endMonth || null });
+
+/** Whether a fixed item belongs on month ym's list (installments only between their first and last month). */
+export const fixedActiveIn = (f, ym) => f.active !== false && (!f.startMonth || ym >= f.startMonth) && (!f.endMonth || ym <= f.endMonth);
+
+/** Installment number and how much is still to pay, counting from month ym (inclusive). */
+export function installmentInfo(f, ym) {
+  const total = f.startMonth ? monthsBetween(f.startMonth, f.endMonth) + 1 : null;
+  const left = ym > f.endMonth ? 0 : monthsBetween(ym < (f.startMonth || ym) ? f.startMonth : ym, f.endMonth) + 1;
+  const number = total ? Math.min(Math.max(monthsBetween(f.startMonth, ym) + 1, 1), total) : null;
+  return { total, left, number, leftAmount: round2(left * f.expected), done: ym > f.endMonth };
+}
 
 /**
  * Monthly set-aside for a yearly cost, as a checklist line due on the last day of the month.
@@ -94,7 +105,7 @@ export function sortChecklist(lines) {
 export function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {} }) {
   const payBy = Object.fromEntries(payments.map((p) => [p.fixedId, p]));
   const lines = sortChecklist([
-    ...fixed.filter((f) => f.active !== false).map((f) => fixedLine(f, payBy[f.id], ym, today)),
+    ...fixed.filter((f) => fixedActiveIn(f, ym)).map((f) => fixedLine(f, payBy[f.id], ym, today)),
     ...yearly.map((y) => yearlyLine(y, yearlyPays.filter((p) => p.yearlyId === y.id), ym, today)).filter(Boolean)
   ]);
 

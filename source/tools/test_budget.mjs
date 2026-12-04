@@ -103,6 +103,13 @@ assert.ok(Number.isNaN(B.parseAmount('')));
 
 // csv
 assert.equal(B.toCsv([['a;b', 1.5], ['x', 'y"z']]), '﻿"a;b";1,5\r\nx;"y""z"');
+// installments: only between start and end month, then gone from the budget
+const inst = { id: 'i1', name: 'Telefon', category: 'Rachunki', expected: 150, dueDay: 15, kind: 'installment', startMonth: '2026-10', endMonth: '2027-01' };
+const sumFor = (ym) => B.monthSummary({ ym, today, fixed: [inst] }).spent;
+assert.equal(sumFor('2026-12'), 150); assert.equal(sumFor('2027-01'), 150);
+assert.equal(sumFor('2027-02'), 0); assert.equal(sumFor('2026-09'), 0);
+assert.deepEqual(B.installmentInfo(inst, '2026-12'), { total: 4, left: 2, number: 3, leftAmount: 300, done: false });
+assert.equal(B.installmentInfo(inst, '2027-02').done, true);
 console.log('all budget tests passed');
 assert.deepEqual(B.pots([{ kind: 'expense', currency: 'EUR', amount: 12 }, { kind: 'income', currency: 'DKK', amount: 10 }]), { DKK: 10 });
 console.log('pot test passed');

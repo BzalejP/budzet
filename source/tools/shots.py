@@ -89,6 +89,22 @@ with sync_playwright() as p:
     pg.wait_for_timeout(200)
     assert pg.is_visible('.sheet .error'), 'no validation error'
     pg.keyboard.press('Escape')
+    # Installments: listed under Cele, add a new one ending in February 2027
+    tab(pg, 'goals')
+    assert pg.is_visible('text=Zakupy na raty'), 'installments section missing'
+    pg.click('[data-act="edit-inst"].btn')
+    pg.fill('#i-name', 'Rower'); pg.fill('#i-amt', '200')
+    pg.select_option('#i-end', '2027-02')
+    pg.screenshot(path=f'{OUT}/phone_inst_sheet.png')
+    pg.click('.sheet-actions .btn:last-child'); pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.fixed.some(f => f.name === 'Rower' && f.kind === 'installment' && f.endMonth === '2027-02')"), 'installment not saved'
+    pg.screenshot(path=f'{OUT}/phone_goals_inst.png', full_page=True)
+    tab(pg, 'start')
+    assert pg.is_visible('.row:has-text("Telefon") >> text=rata 3 z 4'), 'installment number missing'
+    for _ in range(3): pg.click('[data-act="month"][data-step="1"] >> visible=true'); pg.wait_for_timeout(250)
+    assert not pg.is_visible('.row:has-text("Telefon")'), 'installment should be gone in March 2027'
+    assert not pg.is_visible('.row:has-text("Rower")'), 'Rower should be gone in March 2027'
+    for _ in range(3): pg.click('[data-act="month"][data-step="-1"] >> visible=true'); pg.wait_for_timeout(250)
     # Limits sheet and fixed list
     tab(pg, 'more')
     pg.click('[data-act="limits"]'); pg.wait_for_timeout(200)

@@ -4,9 +4,9 @@ import * as S from './store.js';
 import * as R from './rates.js';
 import {
   CATEGORIES, YEARLY_CAT, CURRENCIES, FOREIGN, catCss, monthSummary, change, pots, yearlyReserve, goalProgress,
-  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate
+  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate, installmentInfo
 } from './budget.js';
-import { num, money, signOf, pct, signedPct, rate as fmtRate, monthTitle, monthLoc, monthNameLoc, shortDate, longDate, esc, MONTHS } from './format.js';
+import { num, money, signOf, pct, signedPct, rate as fmtRate, monthTitle, monthLoc, monthNameLoc, shortDate, longDate, esc, MONTHS, MONTHS_GEN } from './format.js';
 
 // ---------------------------------------------------------------- state
 const todayIso = () => isoOf(new Date());
@@ -177,8 +177,14 @@ function checklistRow(l) {
       <span class="name">${catDot(l.category)}<span class="txt">${esc(l.name)}</span></span>
       <span class="status ${tone}">${status}</span>
     </button>
-    <div class="right"><span class="amt">${l.paid || l.kind === 'yearly' ? '' : '≈ '}${money(l.tone === 'rolled' ? l.shown : l.amount)}</span><span class="sub">${l.paid ? (l.kind === 'yearly' ? 'odłożono' : 'zapłacono') : l.kind === 'yearly' ? 'do odłożenia' : 'oczekiwana'}</span></div>
+    <div class="right"><span class="amt">${l.paid || l.kind === 'yearly' ? '' : '≈ '}${money(l.tone === 'rolled' ? l.shown : l.amount)}</span><span class="sub">${l.kind === 'installment' ? instLabel(l) : l.paid ? (l.kind === 'yearly' ? 'odłożono' : 'zapłacono') : l.kind === 'yearly' ? 'do odłożenia' : 'oczekiwana'}</span></div>
   </div>`;
+}
+
+function instLabel(l) {
+  const f = st.d.fixed.find((x) => x.id === l.id);
+  const i = f ? installmentInfo(f, st.ym) : null;
+  return i && i.total ? `rata ${i.number} z ${i.total}` : 'rata';
 }
 
 function donutSection(s) {
@@ -309,7 +315,7 @@ function goalsView() {
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:18px;font-weight:600">${esc(x.name)}</h2><span class="status ${tone}">${esc(p.label)}</span></div>
       <div style="font-size:30px;font-weight:600;letter-spacing:-.02em">${num(x.saved, 0)} zł <span class="muted" style="font-size:15px;font-weight:500">/ ${num(x.target, 0)} zł</span></div>
       <div class="bar"><div style="width:${(p.pct * 100).toFixed(1)}%;background:var(--green)"></div></div>
-      <div class="split muted"><span>${num(x.monthly, 0)} zł / mies. · przelew do ${x.dueDay}.</span><span>${x.deadline ? 'do ' + monthTitle(x.deadline).toLowerCase() : 'bez terminu'}</span></div>
+      <div class="split muted"><span>${num(x.monthly, 0)} zł / mies. · przelew do ${x.dueDay}.</span><span>${x.deadline ? `do ${MONTHS_GEN[+x.deadline.slice(5) - 1]} ${x.deadline.slice(0, 4)}` : 'bez terminu'}</span></div>
     </button>`;
   }).join('');
   const y = [...st.d.yearly].sort((a, b) => a.dueMonth - b.dueMonth).map((x) => {
@@ -325,7 +331,24 @@ function goalsView() {
     <div class="grid-2">${g || '<div class="card"><div class="empty">Nie masz jeszcze celów oszczędnościowych.</div></div>'}</div>
     <div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Koszty roczne</h2><span class="muted" style="font-size:13px">Co miesiąc na liście „Do zapłaty”; nieodłożona kwota przechodzi na kolejny miesiąc</span></div>
       <button class="btn ghost small" data-act="edit-yearly">+ Dodaj</button></div>
-    <div class="card list">${y || '<div class="empty">Dodaj np. ubezpieczenie auta, a aplikacja rozłoży je na 12 miesięcy.</div>'}</div>`;
+    <div class="card list">${y || '<div class="empty">Dodaj np. ubezpieczenie auta, a aplikacja rozłoży je na 12 miesięcy.</div>'}</div>
+    ${installmentsSection()}`;
+}
+
+function installmentsSection() {
+  const items = st.d.fixed.filter((f) => f.kind === 'installment').sort((a, b) => a.endMonth.localeCompare(b.endMonth));
+  const rows = items.map((f) => {
+    const i = installmentInfo(f, st.ym);
+    const paidShare = i.total ? (i.total - i.left) / i.total : 0;
+    return `<button class="row button" data-act="edit-inst" data-id="${esc(f.id)}" style="flex-direction:column;align-items:stretch;gap:10px;${i.done ? 'opacity:.55' : ''}">
+      <div style="display:flex;justify-content:space-between;gap:8px"><span class="name">${catDot(f.category)}<span class="txt">${esc(f.name)}</span></span><span class="amt">${money(f.expected)} / mies.</span></div>
+      <div class="bar thin"><div style="width:${(paidShare * 100).toFixed(0)}%;background:var(--c-${catCss(f.category)})"></div></div>
+      <div class="split muted" style="font-size:12px"><span>${i.done ? 'Spłacone' : `Zostało ${i.left} ${i.left === 1 ? 'rata' : i.left < 5 ? 'raty' : 'rat'} · ${money(i.leftAmount, 'PLN', 0)}`}</span><span>ostatnia: ${monthTitle(f.endMonth).toLowerCase()}</span></div>
+    </button>`;
+  }).join('');
+  return `<div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Zakupy na raty</h2><span class="muted" style="font-size:13px">Na liście „Do zapłaty” co miesiąc aż do ostatniej raty</span></div>
+      <button class="btn ghost small" data-act="edit-inst">+ Dodaj</button></div>
+    <div class="card list">${rows || '<div class="empty">Dodaj np. telefon na raty. Po ostatniej racie zniknie z budżetu.</div>'}</div>`;
 }
 
 // ================================================================ RATES
@@ -421,7 +444,7 @@ function moreView() {
   const subs = st.d.fixed.filter((f) => f.category === 'Subskrypcje' && f.active !== false);
   const subTotal = subs.reduce((s, f) => s + f.expected, 0);
   const limitsSet = Object.values(h?.limits || {}).filter((v) => v > 0).length;
-  const fixedCount = st.d.fixed.filter((f) => !f.goalId).length;
+  const fixedCount = st.d.fixed.filter((f) => !f.goalId && f.kind !== 'installment').length;
   const item = (act, label, value) => `<button class="row button" data-act="${act}" style="justify-content:space-between"><span class="name">${label}</span><span class="muted" style="display:flex;align-items:center;gap:6px;font-size:13px">${value}${I.right}</span></button>`;
   const modes = [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']]
     .map(([k, l]) => `<button data-act="theme" data-mode="${k}" aria-pressed="${theme === k}">${l}</button>`).join('');
@@ -579,7 +602,7 @@ function paySheet(id) {
 
 // ---- fixed costs
 function fixedListSheet() {
-  const items = st.d.fixed.filter((f) => !f.goalId).sort((a, b) => a.dueDay - b.dueDay);
+  const items = st.d.fixed.filter((f) => !f.goalId && f.kind !== 'installment').sort((a, b) => a.dueDay - b.dueDay);
   openSheet('Koszty stałe', `<div class="card list">${items.map((f) => `<button type="button" class="row button" data-act="edit-fixed" data-id="${esc(f.id)}">
       <span class="grow"><span class="name">${catDot(f.category)}<span class="txt">${esc(f.name)}</span></span><span class="sub">${esc(f.category)} · do ${f.dueDay}. dnia miesiąca</span></span>
       <span class="amt">${money(f.expected)}</span></button>`).join('') || '<div class="empty">Brak kosztów stałych.</div>'}</div>
@@ -702,6 +725,38 @@ function yearlySheet(id) {
     const data = { name, annual, dueMonth: parseInt(formVal('dueMonth'), 10) };
     if (!y) data.startMonth = todayIso().slice(0, 7); // set-asides (and rollover) count from the month it was added
     await S.saveItem(st.hid, 'yearly', y?.id, data);
+    closeSheet(); toast('Zapisano');
+  });
+}
+
+// ---- installment purchases
+function installmentSheet(id) {
+  const f = st.d.fixed.find((x) => x.id === id) || null;
+  const nowYm = todayIso().slice(0, 7);
+  const startOpts = [], endOpts = [];
+  for (let i = -36; i <= 12; i++) startOpts.push(addMonths(nowYm, i));
+  for (let i = 0; i <= 96; i++) endOpts.push(addMonths(nowYm, i));
+  const start = f?.startMonth || nowYm, end = f?.endMonth || addMonths(nowYm, 11);
+  if (!endOpts.includes(end)) endOpts.unshift(end);
+  const opt = (list, sel) => list.map((m) => `<option value="${m}" ${m === sel ? 'selected' : ''}>${monthTitle(m)}</option>`).join('');
+  openSheet(f ? 'Edytuj zakup na raty' : 'Nowy zakup na raty', `
+    <div class="field"><label for="i-name">Nazwa</label><input class="input" id="i-name" name="name" value="${esc(f?.name || '')}" placeholder="np. Telefon" autofocus></div>
+    <div class="field"><label for="i-cat">Kategoria</label><select class="input" id="i-cat" name="category">${catOptions(f?.category || 'Inne')}</select></div>
+    <div class="row-fields">
+      <div class="field"><label for="i-amt">Rata (zł / mies.)</label><input class="input" id="i-amt" name="expected" inputmode="decimal" value="${f ? num(f.expected).replace(/\u00a0/g, '') : ''}"></div>
+      <div class="field"><label for="i-day">Termin (dzień)</label><input class="input" id="i-day" name="dueDay" type="number" min="1" max="31" value="${f?.dueDay || 15}"></div>
+      <div class="field"><label for="i-start">Pierwsza rata</label><select class="input" id="i-start" name="startMonth">${opt(startOpts, start)}</select></div>
+      <div class="field"><label for="i-end">Ostatnia rata</label><select class="input" id="i-end" name="endMonth">${opt(endOpts, end)}</select></div>
+    </div>
+    <p class="note">Rata pojawia się co miesiąc na liście „Do zapłaty”. Po ostatniej racie znika z budżetu, a historia płatności zostaje.</p>
+    ${actions(f ? 'Zapisz' : 'Dodaj', f ? '<button type="button" class="btn block danger" data-act="delete-inst" data-id="' + esc(f.id) + '">Usuń</button>' : '')}`, async () => {
+    const name = formVal('name').trim(), expected = parseAmount(formVal('expected')), dueDay = parseInt(formVal('dueDay'), 10);
+    const startMonth = formVal('startMonth'), endMonth = formVal('endMonth');
+    if (!name) return sheetError('Wpisz nazwę.');
+    if (!(expected > 0)) return sheetError('Wpisz kwotę raty.');
+    if (!(dueDay >= 1 && dueDay <= 31)) return sheetError('Termin to dzień od 1 do 31.');
+    if (endMonth < startMonth) return sheetError('Ostatnia rata nie może być przed pierwszą.');
+    await S.saveItem(st.hid, 'fixed', f?.id, { name, category: formVal('category'), expected, dueDay, startMonth, endMonth, kind: 'installment', active: true });
     closeSheet(); toast('Zapisano');
   });
 }
@@ -870,6 +925,8 @@ const act = {
   'edit-source': (el) => sourceSheet(el.dataset.id),
   'delete-source': (el) => confirmSheet('Usunąć dochód?', 'Przyszłe wypłaty nie będą dodawane automatycznie. Dotychczasowe wpisy zostają.', 'Usuń', async () => { await S.deleteItem(st.hid, 'sources', el.dataset.id); toast('Usunięto'); }),
   'fixed-list': () => fixedListSheet(),
+  'edit-inst': (el) => installmentSheet(el.dataset.id),
+  'delete-inst': (el) => confirmSheet('Usunąć zakup na raty?', 'Zniknie z listy „Do zapłaty”. Zapisane płatności zostają w historii.', 'Usuń', async () => { await S.deleteItem(st.hid, 'fixed', el.dataset.id); toast('Usunięto'); }),
   'edit-fixed': (el) => fixedSheet(el.dataset.id),
   'delete-fixed': (el) => confirmSheet('Usunąć koszt stały?', 'Zniknie z listy „Do zapłaty” od teraz. Zapisane płatności zostają w historii.', 'Usuń', async () => { await S.deleteItem(st.hid, 'fixed', el.dataset.id); toast('Usunięto'); }),
   subs: () => subsSheet(),

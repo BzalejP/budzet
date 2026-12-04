@@ -21,6 +21,7 @@ const db = {
     { id: 'f4', name: 'Internet', category: 'Rachunki', expected: 79, dueDay: 20, active: true },
     { id: 'f5', name: 'Spotify', category: 'Subskrypcje', expected: 23.99, dueDay: 2, active: true },
     { id: 'f6', name: 'Netflix', category: 'Subskrypcje', expected: 49, dueDay: 12, active: true },
+    { id: 'i1', name: 'Telefon', category: 'Rachunki', expected: 150, dueDay: 15, kind: 'installment', startMonth: '2026-10', endMonth: '2027-01', active: true },
     { id: 'goal_g1', name: 'Cel: Wakacje', category: 'Oszczędności', expected: 500, dueDay: 10, goalId: 'g1', active: true }
   ],
   goals: [
