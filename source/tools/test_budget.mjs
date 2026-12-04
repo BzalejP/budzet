@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import * as B from '../src/budget.js';
+
+// dates
+assert.equal(B.dueDate('2027-02', 31), '2027-02-28');
+assert.equal(B.addMonths('2026-12', 1), '2027-01');
+assert.equal(B.addMonths('2026-01', -1), '2025-12');
+
+// fixed lines
+const today = '2026-12-04';
+const f = (id, dueDay, expected, category = 'Rachunki') => ({ id, name: id, dueDay, expected, category, active: true });
+assert.equal(B.fixedLine(f('a', 1, 100), null, '2026-12', today).tone, 'over');
+assert.equal(B.fixedLine(f('a', 6, 100), null, '2026-12', today).tone, 'soon');
+assert.equal(B.fixedLine(f('a', 4, 100), null, '2026-12', today).tone, 'soon');
+assert.equal(B.fixedLine(f('a', 15, 100), null, '2026-12', today).tone, 'later');
+assert.equal(B.fixedLine(f('a', 15, 100), null, '2026-11', today).tone, 'over');
+assert.equal(B.fixedLine(f('a', 1, 100), null, '2027-01', today).tone, 'later');
+const paid = B.fixedLine(f('a', 1, 100), { amount: 92.5 }, '2026-12', today);
+assert.equal(paid.amount, 92.5); assert.equal(paid.tone, 'done');
+
+// month summary
+const s = B.monthSummary({
+  ym: '2026-12', today,
+  entries: [
+    { kind: 'income', pln: 14300 },
+    { kind: 'expense', pln: 86.4, category: 'Jedzenie' },
+    { kind: 'expense', pln: 13.6, category: 'Jedzenie' },
+    { kind: 'exchange', pln: 1708.2, amount: 3000, currency: 'DKK' }
+  ],
+  fixed: [f('czynsz', 6, 2400, 'Mieszkanie'), f('prad', 15, 210), { ...f('old', 1, 50), active: false }],
+  payments: [{ fixedId: 'prad', amount: 199.99 }],
+  yearly: [{ annual: 2400, dueMonth: 3 }],
+  limits: { Jedzenie: 100, Zdrowie: 200 }
+});
+assert.equal(s.income, 14300);
+assert.equal(s.spent, 100 + 2400 + 199.99 + 200);
+assert.equal(s.left, 14300 - 2899.99);
+assert.equal(s.lines.length, 2);
+assert.equal(s.lines[0].id, 'czynsz'); // open before paid
+assert.equal(s.open, 1);
+const food = s.cats.find((c) => c.key === 'Jedzenie');
+assert.equal(food.limitTone, 'soon'); // 100 of 100 -> at the limit, not over
+assert.ok(s.cats.find((c) => c.key === 'Zdrowie' && c.value === 0));
+assert.ok(s.cats.find((c) => c.key === 'Koszty roczne' && c.value === 200));
+assert.ok(Math.abs(s.cats.reduce((a, c) => a + c.pct, 0) - 1) < 1e-9);
+
+// pots
+assert.deepEqual(B.pots([
+  { kind: 'income', currency: 'DKK', amount: 25000 },
+  { kind: 'exchange', currency: 'DKK', amount: 3000 },
+  { kind: 'expense', currency: 'DKK', amount: 120.5 },
+  { kind: 'income', currency: 'PLN', amount: 5 }
+]), { DKK: 21879.5 });
+
+// yearly reserve: due in March, now December -> 9 months set aside
+const r = B.yearlyReserve({ annual: 2400, dueMonth: 3 }, '2026-12');
+assert.equal(r.saved, 1800); assert.equal(r.monthly, 200);
+assert.equal(B.yearlyReserve({ annual: 2400, dueMonth: 12 }, '2026-12').dueNow, true);
+
+// goals
+assert.equal(B.goalProgress({ target: 8000, saved: 4500, monthly: 500, deadline: '2027-07' }, '2026-12').tone, 'ok');
+assert.equal(B.goalProgress({ target: 8000, saved: 1000, monthly: 500, deadline: '2027-07' }, '2026-12').tone, 'soon');
+assert.equal(B.goalProgress({ target: 100, saved: 100, monthly: 5 }, '2026-12').tone, 'done');
+
+// rates
+const map = { '2026-12-04': 0.57, '2026-12-01': 0.56 };
+assert.deepEqual(B.rateOn(map, '2026-12-06'), { date: '2026-12-04', rate: 0.57 });
+assert.equal(B.rateOn({}, '2026-12-06'), null);
+const series = Array.from({ length: 120 }, (_, i) => {
+  const d = new Date(Date.UTC(2026, 7, 1 + i));
+  return { date: d.toISOString().slice(0, 10), rate: 0.55 + i * 0.0001 };
+});
+assert.equal(B.trend(series, '2026-11-28').label, 'lekko rosnący');
+assert.equal(B.trend(series.map((p) => ({ ...p, rate: 0.56 })), '2026-11-28').label, 'stabilny');
+const ma = B.movingAverage([{ date: '2026-01-01', rate: 1 }, { date: '2026-01-10', rate: 3 }, { date: '2026-02-15', rate: 5 }]);
+assert.equal(ma[1].rate, 2); assert.equal(ma[2].rate, 5);
+
+// parsing
+assert.equal(B.parseAmount('1 234,56'), 1234.56);
+assert.equal(B.parseAmount('86,4'), 86.4);
+assert.equal(B.parseAmount('12.5 zł'), 12.5);
+assert.ok(Number.isNaN(B.parseAmount('abc')));
+assert.ok(Number.isNaN(B.parseAmount('1,234')));
+assert.ok(Number.isNaN(B.parseAmount('')));
+
+// csv
+assert.equal(B.toCsv([['a;b', 1.5], ['x', 'y"z']]), '﻿"a;b";1,5\r\nx;"y""z"');
+console.log('all budget tests passed');
+assert.deepEqual(B.pots([{ kind: 'expense', currency: 'EUR', amount: 12 }, { kind: 'income', currency: 'DKK', amount: 10 }]), { DKK: 10 });
+console.log('pot test passed');

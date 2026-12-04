@@ -1,0 +1,110 @@
+"""Screenshot every screen (phone + laptop, light + dark) and click through the main flows."""
+import sys, os, http.server, threading, functools
+from playwright.sync_api import sync_playwright
+
+ROOT = sys.argv[1]
+OUT = sys.argv[2]
+os.makedirs(OUT, exist_ok=True)
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+handler.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 8765), handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+errors = []
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+
+    def page_for(w, h, dark=False):
+        ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2, color_scheme='dark' if dark else 'light')
+        pg = ctx.new_page()
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+        pg.route('**/fonts.googleapis.com/**', lambda r: r.abort())
+        pg.goto('http://127.0.0.1:8765/index.html')
+        pg.wait_for_selector('.main', timeout=8000)
+        pg.wait_for_timeout(300)
+        return pg
+
+    def tab(pg, name):
+        pg.click(f'.tabbar [data-tab="{name}"], .side-nav [data-tab="{name}"] >> visible=true')
+        pg.wait_for_timeout(250)
+
+    # Phone, light: every tab
+    pg = page_for(390, 844)
+    for t in ['start', 'history', 'goals', 'rates', 'more']:
+        tab(pg, t)
+        pg.screenshot(path=f'{OUT}/phone_{t}.png', full_page=True)
+    # Flows: add an expense in EUR
+    tab(pg, 'start')
+    pg.click('.mobile-only[data-act="add"]')
+    pg.fill('#e-amt', '20,50')
+    pg.click('.sheet [data-v="EUR"]')
+    pg.click('.sheet [data-v="Rozrywka"]')
+    pg.fill('#e-note', 'Muzeum')
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=f'{OUT}/phone_add.png')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.entries.some(e => e.note === 'Muzeum' && e.currency === 'EUR' && e.pln > 80)"), 'EUR expense not saved'
+    # Tick off rent with a different amount
+    pg.click('.row:has-text("Czynsz") .check')
+    pg.fill('#p-amt', '2 450')
+    pg.screenshot(path=f'{OUT}/phone_pay.png')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.payments.some(p => p.fixedId === 'f1' && p.amount === 2450)"), 'payment not saved'
+    # Savings transfer adds to the goal
+    pg.click('.row:has-text("Cel: Wakacje") .check')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.goals.find(g => g.id === 'g1').saved === 5000"), 'goal not increased'
+    pg.screenshot(path=f'{OUT}/phone_start_after.png', full_page=True)
+    # Exchange with comparison hint
+    pg.click('.mobile-only[data-act="add"]')
+    pg.click('.sheet [data-mode="exchange"]')
+    pg.fill('#x-amt', '1000')
+    pg.fill('#x-pln', '565,00')
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=f'{OUT}/phone_exchange.png')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.entries.some(e => e.kind === 'exchange' && e.amount === 1000 && e.nbpRate > 0)"), 'exchange not saved'
+    # Invalid amount shows an error and saves nothing
+    pg.click('.mobile-only[data-act="add"]')
+    pg.fill('#e-amt', 'abc')
+    pg.click('.sheet-actions .btn')
+    pg.wait_for_timeout(200)
+    assert pg.is_visible('.sheet .error'), 'no validation error'
+    pg.keyboard.press('Escape')
+    # Limits sheet and fixed list
+    tab(pg, 'more')
+    pg.click('[data-act="limits"]'); pg.wait_for_timeout(200)
+    pg.screenshot(path=f'{OUT}/phone_limits.png')
+    pg.keyboard.press('Escape')
+    pg.click('[data-act="fixed-list"]'); pg.wait_for_timeout(200)
+    pg.screenshot(path=f'{OUT}/phone_fixed.png')
+    pg.keyboard.press('Escape')
+    # Month switch to November and back
+    tab(pg, 'start')
+    pg.click('[data-act="month"][data-step="-1"] >> visible=true'); pg.wait_for_timeout(300)
+    pg.screenshot(path=f'{OUT}/phone_november.png', full_page=True)
+
+    # Phone, dark
+    pg = page_for(390, 844, dark=True)
+    pg.screenshot(path=f'{OUT}/phone_dark_start.png', full_page=True)
+    tab(pg, 'rates')
+    pg.screenshot(path=f'{OUT}/phone_dark_rates.png', full_page=True)
+
+    # Laptop, light and dark
+    for dark in (False, True):
+        pg = page_for(1366, 860, dark=dark)
+        suffix = 'dark' if dark else 'light'
+        pg.screenshot(path=f'{OUT}/laptop_{suffix}_start.png', full_page=True)
+        if not dark:
+            for t in ['history', 'goals', 'rates', 'more']:
+                tab(pg, t)
+                pg.screenshot(path=f'{OUT}/laptop_{t}.png', full_page=True)
+    b.close()
+
+print('errors:', errors or 'none')
+print('flows ok')
