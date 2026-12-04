@@ -60,7 +60,11 @@ export function authError(e) {
   if (c.includes('too-many-requests')) return 'Zbyt wiele prób. Spróbuj za kilka minut.';
   if (c.includes('network')) return 'Brak połączenia z internetem.';
   if (c.includes('permission-denied')) return 'Brak dostępu. Sprawdź, czy Twój email jest potwierdzony.';
-  return 'Coś poszło nie tak. Spróbuj ponownie.';
+  if (c.includes('operation-not-allowed')) return 'Logowanie emailem jest wyłączone w Firebase (Authentication → Sign-in method → Email/Password).';
+  if (c.includes('unauthorized-domain')) return 'Ten adres nie jest dozwolony w Firebase (Authentication → Settings → Authorized domains).';
+  if (c.includes('api-key') || c.includes('app-not-authorized')) return 'Klucz Firebase jest odrzucany. Sprawdź ograniczenia klucza API.';
+  // Show the technical code so problems can be diagnosed.
+  return `Coś poszło nie tak (${c || e?.message || 'nieznany błąd'}). Spróbuj ponownie.`;
 }
 
 // ---- households -------------------------------------------------------
