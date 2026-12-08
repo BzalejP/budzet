@@ -22,6 +22,7 @@ const db = {
     { id: 'f5', name: 'Spotify', category: 'Subskrypcje', expected: 23.99, dueDay: 2, active: true },
     { id: 'f6', name: 'Netflix', category: 'Subskrypcje', expected: 49, dueDay: 12, active: true },
     { id: 'i1', name: 'Telefon', category: 'Rachunki', expected: 150, dueDay: 15, kind: 'installment', startMonth: '2026-10', endMonth: '2027-01', active: true },
+    { id: 'c1', name: 'Woda', category: 'Rachunki', expected: 180, dueDay: 20, kind: 'cyclic', intervalMonths: 3, startMonth: '2026-11', active: true },
     { id: 'goal_g1', name: 'Cel: Wakacje', category: 'Oszczędności', expected: 500, dueDay: 10, goalId: 'g1', active: true }
   ],
   goals: [

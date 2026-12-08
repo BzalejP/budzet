@@ -4,7 +4,7 @@ import * as S from './store.js';
 import * as R from './rates.js';
 import {
   CATEGORIES, YEARLY_CAT, CURRENCIES, FOREIGN, catCss, monthSummary, change, pots, yearlyReserve, goalProgress,
-  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate, installmentInfo
+  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate, installmentInfo, nextCycleMonth
 } from './budget.js';
 import { num, money, signOf, pct, signedPct, rate as fmtRate, monthTitle, monthLoc, monthNameLoc, shortDate, longDate, esc, MONTHS, MONTHS_GEN } from './format.js';
 
@@ -177,7 +177,7 @@ function checklistRow(l) {
       <span class="name">${catDot(l.category)}<span class="txt">${esc(l.name)}</span></span>
       <span class="status ${tone}">${status}</span>
     </button>
-    <div class="right"><span class="amt">${l.paid || l.kind === 'yearly' ? '' : '≈ '}${money(l.tone === 'rolled' ? l.shown : l.amount)}</span><span class="sub">${l.kind === 'installment' ? instLabel(l) : l.paid ? (l.kind === 'yearly' ? 'odłożono' : 'zapłacono') : l.kind === 'yearly' ? 'do odłożenia' : 'oczekiwana'}</span></div>
+    <div class="right"><span class="amt">${l.paid || l.kind === 'yearly' ? '' : '≈ '}${money(l.tone === 'rolled' ? l.shown : l.amount)}</span><span class="sub">${l.kind === 'cyclic' ? cycLabel(l) : l.kind === 'installment' ? instLabel(l) : l.paid ? (l.kind === 'yearly' ? 'odłożono' : 'zapłacono') : l.kind === 'yearly' ? 'do odłożenia' : 'oczekiwana'}</span></div>
   </div>`;
 }
 
@@ -185,6 +185,12 @@ function instLabel(l) {
   const f = st.d.fixed.find((x) => x.id === l.id);
   const i = f ? installmentInfo(f, st.ym) : null;
   return i && i.total ? `rata ${i.number} z ${i.total}` : 'rata';
+}
+
+const everyLabel = (n) => (n === 2 ? 'co 2 miesiące' : n === 3 ? 'co 3 miesiące' : n === 4 ? 'co 4 miesiące' : `co ${n} miesięcy`);
+function cycLabel(l) {
+  const f = st.d.fixed.find((x) => x.id === l.id);
+  return f ? everyLabel(f.intervalMonths) : 'cykliczny';
 }
 
 function donutSection(s) {
@@ -332,7 +338,20 @@ function goalsView() {
     <div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Koszty roczne</h2><span class="muted" style="font-size:13px">Co miesiąc na liście „Do zapłaty”; nieodłożona kwota przechodzi na kolejny miesiąc</span></div>
       <button class="btn ghost small" data-act="edit-yearly">+ Dodaj</button></div>
     <div class="card list">${y || '<div class="empty">Dodaj np. ubezpieczenie auta, a aplikacja rozłoży je na 12 miesięcy.</div>'}</div>
-    ${installmentsSection()}`;
+    ${installmentsSection()}
+    ${cyclicSection()}`;
+}
+
+function cyclicSection() {
+  const items = st.d.fixed.filter((f) => f.kind === 'cyclic').map((f) => ({ f, next: nextCycleMonth(f, st.ym) }))
+    .sort((a, b) => a.next.localeCompare(b.next) || a.f.name.localeCompare(b.f.name, 'pl'));
+  const rows = items.map(({ f, next }) => `<button class="row button" data-act="edit-cyc" data-id="${esc(f.id)}">
+      <span class="grow"><span class="name">${catDot(f.category)}<span class="txt">${esc(f.name)}</span></span>
+      <span class="sub">${everyLabel(f.intervalMonths)} · ${next === st.ym ? '<b class="amber">w tym miesiącu</b>' : 'następny: ' + monthTitle(next).toLowerCase()}, do ${f.dueDay}.</span></span>
+      <span class="amt">${money(f.expected)}</span></button>`).join('');
+  return `<div class="page-head" style="padding-top:12px"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:20px;font-weight:600">Wydatki cykliczne</h2><span class="muted" style="font-size:13px">Co 2, 3 lub 4 miesiące na liście „Do zapłaty”</span></div>
+      <button class="btn ghost small" data-act="edit-cyc">+ Dodaj</button></div>
+    <div class="card list">${rows || '<div class="empty">Dodaj np. rachunek za wodę co 3 miesiące. Pojawi się tylko w miesiącach płatności.</div>'}</div>`;
 }
 
 function installmentsSection() {
@@ -444,7 +463,7 @@ function moreView() {
   const subs = st.d.fixed.filter((f) => f.category === 'Subskrypcje' && f.active !== false);
   const subTotal = subs.reduce((s, f) => s + f.expected, 0);
   const limitsSet = Object.values(h?.limits || {}).filter((v) => v > 0).length;
-  const fixedCount = st.d.fixed.filter((f) => !f.goalId && f.kind !== 'installment').length;
+  const fixedCount = st.d.fixed.filter((f) => !f.goalId && !['installment', 'cyclic'].includes(f.kind)).length;
   const item = (act, label, value) => `<button class="row button" data-act="${act}" style="justify-content:space-between"><span class="name">${label}</span><span class="muted" style="display:flex;align-items:center;gap:6px;font-size:13px">${value}${I.right}</span></button>`;
   const modes = [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']]
     .map(([k, l]) => `<button data-act="theme" data-mode="${k}" aria-pressed="${theme === k}">${l}</button>`).join('');
@@ -602,7 +621,7 @@ function paySheet(id) {
 
 // ---- fixed costs
 function fixedListSheet() {
-  const items = st.d.fixed.filter((f) => !f.goalId && f.kind !== 'installment').sort((a, b) => a.dueDay - b.dueDay);
+  const items = st.d.fixed.filter((f) => !f.goalId && !['installment', 'cyclic'].includes(f.kind)).sort((a, b) => a.dueDay - b.dueDay);
   openSheet('Koszty stałe', `<div class="card list">${items.map((f) => `<button type="button" class="row button" data-act="edit-fixed" data-id="${esc(f.id)}">
       <span class="grow"><span class="name">${catDot(f.category)}<span class="txt">${esc(f.name)}</span></span><span class="sub">${esc(f.category)} · do ${f.dueDay}. dnia miesiąca</span></span>
       <span class="amt">${money(f.expected)}</span></button>`).join('') || '<div class="empty">Brak kosztów stałych.</div>'}</div>
@@ -757,6 +776,35 @@ function installmentSheet(id) {
     if (!(dueDay >= 1 && dueDay <= 31)) return sheetError('Termin to dzień od 1 do 31.');
     if (endMonth < startMonth) return sheetError('Ostatnia rata nie może być przed pierwszą.');
     await S.saveItem(st.hid, 'fixed', f?.id, { name, category: formVal('category'), expected, dueDay, startMonth, endMonth, kind: 'installment', active: true });
+    closeSheet(); toast('Zapisano');
+  });
+}
+
+// ---- expenses every 2/3/4 months
+function cyclicSheet(id) {
+  const f = st.d.fixed.find((x) => x.id === id) || null;
+  const nowYm = todayIso().slice(0, 7);
+  const opts = [];
+  for (let i = -12; i <= 12; i++) opts.push(addMonths(nowYm, i));
+  const start = f?.startMonth || nowYm;
+  if (!opts.includes(start)) opts.unshift(start);
+  const every = f?.intervalMonths || 3;
+  openSheet(f ? 'Edytuj wydatek cykliczny' : 'Nowy wydatek cykliczny', `
+    <div class="field"><label for="c-name">Nazwa</label><input class="input" id="c-name" name="name" value="${esc(f?.name || '')}" placeholder="np. Woda" autofocus></div>
+    <div class="field"><span class="label">Jak często</span><div class="seg" role="group" aria-label="Jak często">${[2, 3, 4].map((n) => `<button type="button" data-act="seg-pick" data-name="intervalMonths" data-v="${n}" aria-pressed="${every === n}">co ${n} mies.</button>`).join('')}</div><input type="hidden" name="intervalMonths" value="${every}"></div>
+    <div class="field"><label for="c-cat">Kategoria</label><select class="input" id="c-cat" name="category">${catOptions(f?.category || 'Rachunki')}</select></div>
+    <div class="row-fields">
+      <div class="field"><label for="c-amt">Oczekiwana kwota (zł)</label><input class="input" id="c-amt" name="expected" inputmode="decimal" value="${f ? num(f.expected).replace(/\u00a0/g, '') : ''}"></div>
+      <div class="field"><label for="c-day">Termin (dzień)</label><input class="input" id="c-day" name="dueDay" type="number" min="1" max="31" value="${f?.dueDay || 20}"></div>
+    </div>
+    <div class="field"><label for="c-start">Najbliższa (lub ostatnia) płatność</label><select class="input" id="c-start" name="startMonth">${opts.map((m) => `<option value="${m}" ${m === start ? 'selected' : ''}>${monthTitle(m)}</option>`).join('')}</select></div>
+    <p class="note">Od tego miesiąca wydatek wraca co wybraną liczbę miesięcy. W pozostałych miesiącach nie ma go w budżecie.</p>
+    ${actions(f ? 'Zapisz' : 'Dodaj', f ? '<button type="button" class="btn block danger" data-act="delete-cyc" data-id="' + esc(f.id) + '">Usuń</button>' : '')}`, async () => {
+    const name = formVal('name').trim(), expected = parseAmount(formVal('expected')), dueDay = parseInt(formVal('dueDay'), 10);
+    if (!name) return sheetError('Wpisz nazwę.');
+    if (!(expected >= 0) || Number.isNaN(expected)) return sheetError('Wpisz poprawną kwotę.');
+    if (!(dueDay >= 1 && dueDay <= 31)) return sheetError('Termin to dzień od 1 do 31.');
+    await S.saveItem(st.hid, 'fixed', f?.id, { name, category: formVal('category'), expected, dueDay, startMonth: formVal('startMonth'), intervalMonths: parseInt(formVal('intervalMonths'), 10), kind: 'cyclic', active: true });
     closeSheet(); toast('Zapisano');
   });
 }
@@ -926,6 +974,8 @@ const act = {
   'delete-source': (el) => confirmSheet('Usunąć dochód?', 'Przyszłe wypłaty nie będą dodawane automatycznie. Dotychczasowe wpisy zostają.', 'Usuń', async () => { await S.deleteItem(st.hid, 'sources', el.dataset.id); toast('Usunięto'); }),
   'fixed-list': () => fixedListSheet(),
   'edit-inst': (el) => installmentSheet(el.dataset.id),
+  'edit-cyc': (el) => cyclicSheet(el.dataset.id),
+  'delete-cyc': (el) => confirmSheet('Usunąć wydatek cykliczny?', 'Przestanie pojawiać się na liście „Do zapłaty”. Zapisane płatności zostają w historii.', 'Usuń', async () => { await S.deleteItem(st.hid, 'fixed', el.dataset.id); toast('Usunięto'); }),
   'delete-inst': (el) => confirmSheet('Usunąć zakup na raty?', 'Zniknie z listy „Do zapłaty”. Zapisane płatności zostają w historii.', 'Usuń', async () => { await S.deleteItem(st.hid, 'fixed', el.dataset.id); toast('Usunięto'); }),
   'edit-fixed': (el) => fixedSheet(el.dataset.id),
   'delete-fixed': (el) => confirmSheet('Usunąć koszt stały?', 'Zniknie z listy „Do zapłaty” od teraz. Zapisane płatności zostają w historii.', 'Usuń', async () => { await S.deleteItem(st.hid, 'fixed', el.dataset.id); toast('Usunięto'); }),

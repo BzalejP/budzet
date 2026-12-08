@@ -53,7 +53,15 @@ export function fixedLine(fixed, payment, ym, today) {
 const base = (f) => ({ id: f.id, name: f.name, category: f.category, expected: f.expected, goalId: f.goalId || null, dueDay: f.dueDay, kind: f.kind || 'fixed', endMonth: f.endMonth || null });
 
 /** Whether a fixed item belongs on month ym's list (installments only between their first and last month). */
-export const fixedActiveIn = (f, ym) => f.active !== false && (!f.startMonth || ym >= f.startMonth) && (!f.endMonth || ym <= f.endMonth);
+export const fixedActiveIn = (f, ym) => f.active !== false && (!f.startMonth || ym >= f.startMonth) && (!f.endMonth || ym <= f.endMonth)
+  && (!(f.intervalMonths > 1) || !f.startMonth || monthsBetween(f.startMonth, ym) % f.intervalMonths === 0);
+
+/** For an expense every N months: the next month it is due, on or after ym. */
+export function nextCycleMonth(f, ym) {
+  if (!f.startMonth || ym <= f.startMonth) return f.startMonth || ym;
+  const n = f.intervalMonths || 1;
+  return addMonths(f.startMonth, Math.ceil(monthsBetween(f.startMonth, ym) / n) * n);
+}
 
 /** Installment number and how much is still to pay, counting from month ym (inclusive). */
 export function installmentInfo(f, ym) {

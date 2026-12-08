@@ -110,6 +110,14 @@ assert.equal(sumFor('2026-12'), 150); assert.equal(sumFor('2027-01'), 150);
 assert.equal(sumFor('2027-02'), 0); assert.equal(sumFor('2026-09'), 0);
 assert.deepEqual(B.installmentInfo(inst, '2026-12'), { total: 4, left: 2, number: 3, leftAmount: 300, done: false });
 assert.equal(B.installmentInfo(inst, '2027-02').done, true);
+// expenses every N months: only in the months they fall due
+const water = { id: 'c1', name: 'Woda', category: 'Rachunki', expected: 180, dueDay: 20, kind: 'cyclic', intervalMonths: 3, startMonth: '2026-11' };
+const due = (ym) => B.monthSummary({ ym, today, fixed: [water] }).spent;
+assert.equal(due('2026-11'), 180); assert.equal(due('2026-12'), 0); assert.equal(due('2027-01'), 0);
+assert.equal(due('2027-02'), 180); assert.equal(due('2027-05'), 180); assert.equal(due('2026-10'), 0);
+assert.equal(B.nextCycleMonth(water, '2026-12'), '2027-02');
+assert.equal(B.nextCycleMonth(water, '2027-02'), '2027-02');
+assert.equal(B.nextCycleMonth({ ...water, intervalMonths: 2 }, '2026-12'), '2027-01');
 console.log('all budget tests passed');
 assert.deepEqual(B.pots([{ kind: 'expense', currency: 'EUR', amount: 12 }, { kind: 'income', currency: 'DKK', amount: 10 }]), { DKK: 10 });
 console.log('pot test passed');

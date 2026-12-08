@@ -105,6 +105,24 @@ with sync_playwright() as p:
     assert not pg.is_visible('.row:has-text("Telefon")'), 'installment should be gone in March 2027'
     assert not pg.is_visible('.row:has-text("Rower")'), 'Rower should be gone in March 2027'
     for _ in range(3): pg.click('[data-act="month"][data-step="-1"] >> visible=true'); pg.wait_for_timeout(250)
+    # Expense every 2 months: add one starting this month, it shows now, skips next month, returns after
+    tab(pg, 'goals')
+    assert pg.is_visible('text=Wydatki cykliczne'), 'cyclic section missing'
+    pg.click('[data-act="edit-cyc"].btn')
+    pg.fill('#c-name', 'Serwis kotła'); pg.fill('#c-amt', '250')
+    pg.click('.sheet [data-name="intervalMonths"][data-v="2"]')
+    pg.screenshot(path=f'{OUT}/phone_cyc_sheet.png')
+    pg.click('.sheet-actions .btn:last-child'); pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__db.fixed.some(f => f.name === 'Serwis kotła' && f.intervalMonths === 2 && f.kind === 'cyclic')"), 'cyclic not saved'
+    pg.screenshot(path=f'{OUT}/phone_goals_cyc.png', full_page=True)
+    tab(pg, 'start')
+    assert pg.is_visible('.row:has-text("Serwis kotła") >> text=co 2 miesiące'), 'cyclic not on December list'
+    assert not pg.is_visible('.row:has-text("Woda")'), 'water (every 3 from Nov) should skip December'
+    pg.click('[data-act="month"][data-step="1"] >> visible=true'); pg.wait_for_timeout(250)
+    assert not pg.is_visible('.row:has-text("Serwis kotła")'), 'every-2 should skip January'
+    pg.click('[data-act="month"][data-step="1"] >> visible=true'); pg.wait_for_timeout(250)
+    assert pg.is_visible('.row:has-text("Serwis kotła")') and pg.is_visible('.row:has-text("Woda")'), 'both due in February'
+    for _ in range(2): pg.click('[data-act="month"][data-step="-1"] >> visible=true'); pg.wait_for_timeout(250)
     # Limits sheet and fixed list
     tab(pg, 'more')
     pg.click('[data-act="limits"]'); pg.wait_for_timeout(200)

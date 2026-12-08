@@ -53,7 +53,7 @@ function fixedLine(fixed, payment, ym, today) {
   return { ...base(fixed, due), paid: false, amount: fixed.expected, tone, due, days };
 }
 var base = (f) => ({ id: f.id, name: f.name, category: f.category, expected: f.expected, goalId: f.goalId || null, dueDay: f.dueDay, kind: f.kind || "fixed", endMonth: f.endMonth || null });
-var fixedActiveIn = (f, ym) => f.active !== false && (!f.startMonth || ym >= f.startMonth) && (!f.endMonth || ym <= f.endMonth);
+var fixedActiveIn = (f, ym) => f.active !== false && (!f.startMonth || ym >= f.startMonth) && (!f.endMonth || ym <= f.endMonth) && (!(f.intervalMonths > 1) || !f.startMonth || monthsBetween(f.startMonth, ym) % f.intervalMonths === 0);
 function yearlyLine(y, pays, ym, today) {
   const nowYm = today.slice(0, 7);
   const start = y.startMonth || nowYm;
