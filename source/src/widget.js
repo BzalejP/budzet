@@ -76,14 +76,19 @@ export async function loadBudget(auth, today) {
   if (!houses.length) return { noHouse: true };
   const h = houses.find((x) => x.id === env.keychain.get('budzet_hid')) || houses[0];
   const parent = `${BASE}/households/${h.id}`;
-  const [entries, payments, fixed, yearly, yearlyPays] = await Promise.all([
+  const [entries, payments, fixed, yearly, yearlyPays, sources] = await Promise.all([
     query(auth, parent, 'entries', eq('month', ym)),
     query(auth, parent, 'payments', eq('month', ym)),
     query(auth, parent, 'fixed'),
     query(auth, parent, 'yearly'),
-    query(auth, parent, 'yearlyPays')
+    query(auth, parent, 'yearlyPays'),
+    query(auth, parent, 'sources')
   ]);
-  const s = monthSummary({ ym, today, entries, fixed, payments, yearly, yearlyPays, limits: h.limits || {} });
+  const rates = {};
+  for (const c of [...new Set(sources.map((x) => x.currency).filter((c) => c !== 'PLN'))]) {
+    try { rates[c] = (await call(`https://api.nbp.pl/api/exchangerates/rates/a/${c.toLowerCase()}/?format=json`)).rates[0].mid; } catch (e) { /* no rate: expected pay is left out */ }
+  }
+  const s = monthSummary({ ym, today, entries, fixed, payments, yearly, yearlyPays, limits: h.limits || {}, sources, rates });
   return { house: h.name, ym, ...s };
 }
 
@@ -97,13 +102,16 @@ export function viewModel(b, today) {
     usedPct: b.usedPct,
     sub: `Wydano ${num(b.spent, 0)} z ${num(b.income, 0)} zł`,
     open: due.length,
-    items: due.map((l) => {
+    items: [...b.incoming.map((x) => ({
+      name: x.name, amount: `+${num(x.pln, 0)} zł`, tone: 'green',
+      status: x.days === 0 ? 'dziś' : x.days === 1 ? 'jutro' : x.days > 1 ? `za ${x.days} dni` : 'oczekiwana'
+    })), ...due.map((l) => {
       let status, tone;
       if (l.tone === 'over') { status = 'po terminie'; tone = 'red'; }
       else if (l.tone === 'soon') { status = l.days === 0 ? 'dziś' : l.days === 1 ? 'jutro' : `za ${l.days} dni`; tone = 'amber'; }
       else { status = shortDate(l.due); tone = 'muted'; }
       return { name: l.name.replace(/^Odłóż: /, 'Odłóż ').replace(/^Cel: /, 'Cel '), amount: `${num(l.amount, l.amount % 1 ? 2 : 0)} zł`, status, tone };
-    }),
+    })],
     updated: today
   };
 }
@@ -160,7 +168,7 @@ function draw(vm, family) {
 
   if (family === 'small') {
     w.addSpacer();
-    const first = vm.items[0];
+    const first = vm.items.find((i) => i.tone !== 'green');
     const t = w.addText(vm.open ? `${vm.open} do zapłaty` : 'Wszystko zapłacone');
     t.font = Font.semiboldSystemFont(12); t.textColor = vm.open ? P.ink : P.green;
     if (first) {

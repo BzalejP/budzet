@@ -118,6 +118,24 @@ assert.equal(due('2027-02'), 180); assert.equal(due('2027-05'), 180); assert.equ
 assert.equal(B.nextCycleMonth(water, '2026-12'), '2027-02');
 assert.equal(B.nextCycleMonth(water, '2027-02'), '2027-02');
 assert.equal(B.nextCycleMonth({ ...water, intervalMonths: 2 }, '2026-12'), '2027-01');
+// salary date: weekends move earlier by default, later or not at all when chosen
+assert.equal(B.payDate({ payDay: 15 }, '2026-11'), '2026-11-13'); // Sun 15 Nov -> Fri 13
+assert.equal(B.payDate({ payDay: 14 }, '2026-11'), '2026-11-13'); // Sat 14 Nov -> Fri 13
+assert.equal(B.payDate({ payDay: 15, weekend: 'later' }, '2026-11'), '2026-11-16');
+assert.equal(B.payDate({ payDay: 14, weekend: 'later' }, '2026-11'), '2026-11-16');
+assert.equal(B.payDate({ payDay: 15, weekend: 'none' }, '2026-11'), '2026-11-15');
+assert.equal(B.payDate({ payDay: 15 }, '2026-12'), '2026-12-15'); // Tuesday stays
+assert.equal(B.payDate({ payDay: 31 }, '2027-02'), '2027-02-26'); // 28 Feb 2027 is Sunday -> Fri 26
+
+// expected pay counts from the 1st and is replaced by the real entry on payday
+const src = { id: 's1', name: 'Wypłata', amount: 25000, currency: 'DKK', payDay: 15 };
+let m = B.monthSummary({ ym: '2026-12', today: '2026-12-04', sources: [src], rates: { DKK: 0.57 } });
+assert.equal(m.income, 14250); assert.equal(m.incomeExpected, 14250); assert.equal(m.incomeReceived, 0);
+assert.equal(m.incoming[0].days, 11);
+m = B.monthSummary({ ym: '2026-12', today: '2026-12-15', sources: [src], rates: { DKK: 0.57 }, entries: [{ kind: 'income', pln: 14100, sourceId: 's1' }] });
+assert.equal(m.income, 14100); assert.equal(m.incoming.length, 0);
+assert.equal(B.monthSummary({ ym: '2026-11', today: '2026-12-04', sources: [src], rates: { DKK: 0.57 } }).income, 0); // past month: no expected pay
+assert.equal(B.monthSummary({ ym: '2026-12', today: '2026-12-04', sources: [src], rates: {} }).income, 0); // rate not known yet
 console.log('all budget tests passed');
 assert.deepEqual(B.pots([{ kind: 'expense', currency: 'EUR', amount: 12 }, { kind: 'income', currency: 'DKK', amount: 10 }]), { DKK: 10 });
 console.log('pot test passed');

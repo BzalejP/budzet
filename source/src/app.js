@@ -4,7 +4,7 @@ import * as S from './store.js';
 import * as R from './rates.js';
 import {
   CATEGORIES, YEARLY_CAT, CURRENCIES, FOREIGN, catCss, monthSummary, change, pots, yearlyReserve, goalProgress,
-  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate, installmentInfo, nextCycleMonth
+  movingAverage, trend, parseAmount, toCsv, ymOf, isoOf, addMonths, dueDate, installmentInfo, nextCycleMonth, payDate
 } from './budget.js';
 import { num, money, signOf, pct, signedPct, rate as fmtRate, monthTitle, monthLoc, monthNameLoc, shortDate, longDate, esc, MONTHS, MONTHS_GEN } from './format.js';
 
@@ -121,7 +121,8 @@ function monthSwitch() {
 
 const summary = () => monthSummary({
   ym: st.ym, today: todayIso(), entries: st.d.entries, fixed: st.d.fixed, payments: st.d.payments,
-  yearly: st.d.yearly, yearlyPays: st.d.yearlyPays, limits: house()?.limits || {}
+  yearly: st.d.yearly, yearlyPays: st.d.yearlyPays, limits: house()?.limits || {},
+  sources: st.d.sources, rates: st.potRates
 });
 
 // ================================================================ START
@@ -139,10 +140,11 @@ function startView() {
     <div class="big ${s.left < 0 ? 'neg' : ''}">${num(s.left)} <small>zł</small></div>
     <div class="bar"><div style="width:${(s.usedPct * 100).toFixed(1)}%;${s.left < 0 ? 'background:var(--red)' : ''}"></div></div>
     <div class="split"><span class="muted">Przychód <b class="green">${money(s.income)}</b></span><span class="muted">Wydano <b style="color:var(--ink)">${money(s.spent)}</b></span></div>
+    ${s.incomeExpected > 0 ? `<span class="muted" style="font-size:12px;margin-top:-6px">w tym oczekiwane ${money(s.incomeExpected, 'PLN', 0)} · ${s.incoming.map((x) => `${esc(x.name)} ${shortDate(x.date)}`).join(', ')}</span>` : ''}
     ${potRows}
   </div>`;
 
-  const lines = s.lines.map((l) => checklistRow(l)).join('');
+  const lines = s.incoming.map((x) => incomingRow(x)).join('') + s.lines.map((l) => checklistRow(l)).join('');
   const checklist = `<section class="section">
     <div class="section-head"><h2>Do zapłaty</h2><span>${s.lines.length ? `${s.open} z ${s.lines.length} otwarte` : ''}</span></div>
     <div class="card list">${lines || '<div class="empty">Brak kosztów stałych. Dodaj je w zakładce Więcej → Koszty stałe.</div>'}</div>
@@ -159,6 +161,14 @@ function startView() {
         <button class="btn big block mobile-only" data-act="add">${I.plus}Dodaj wydatek</button></div>
       ${donutSection(s)}
     </div>`;
+}
+
+function incomingRow(x) {
+  const when = x.days === 0 ? 'dziś' : x.days === 1 ? 'jutro' : x.days > 1 ? `za ${x.days} dni` : 'oczekiwana';
+  return `<button class="row button" data-act="edit-source" data-id="${esc(x.sourceId)}">
+    <span class="check" style="border-color:var(--green);color:var(--green)" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></span>
+    <span class="grow"><span class="name"><span class="txt">${esc(x.name)}</span></span><span class="status green">Wpływ ${when} · ${shortDate(x.date)}</span></span>
+    <span class="right"><span class="amt green">+${money(x.pln, 'PLN', 0)}</span><span class="sub">${x.currency !== 'PLN' ? money(x.amount, x.currency, 0) + ' · ' : ''}oczekiwana</span></span></button>`;
 }
 
 function checklistRow(l) {
@@ -650,9 +660,9 @@ function fixedSheet(id) {
 // ---- income sources
 function sourcesSheet() {
   openSheet('Stałe dochody', `<div class="card list">${st.d.sources.map((s) => `<button type="button" class="row button" data-act="edit-source" data-id="${esc(s.id)}">
-      <span class="grow"><span class="name"><span class="txt">${esc(s.name)}</span></span><span class="sub">${s.payDay}. dnia miesiąca</span></span>
+      <span class="grow"><span class="name"><span class="txt">${esc(s.name)}</span></span><span class="sub">${s.payDay}. dnia miesiąca · ${{ earlier: 'w weekend wcześniej', later: 'w weekend później', none: 'także w weekend' }[s.weekend || 'earlier']}</span></span>
       <span class="amt green">${money(s.amount, s.currency)}</span></button>`).join('') || '<div class="empty">Brak stałych dochodów.</div>'}</div>
-    <p class="note">W dniu wypłaty przychód dodaje się sam, przeliczony na złote po kursie NBP z tego dnia. Pieniądze w DKK lub EUR trafiają do puli do wymiany.</p>
+    <p class="note">Do dnia wypłaty dochód liczy się jako oczekiwany (po ostatnim kursie NBP). W dniu wypłaty dodaje się sam, przeliczony po kursie z tego dnia. Pieniądze w DKK lub EUR trafiają do puli do wymiany.</p>
     <button type="button" class="btn block big" data-act="edit-source">+ Dodaj dochód</button>`, null);
 }
 function sourceSheet(id) {
@@ -664,12 +674,14 @@ function sourceSheet(id) {
       <div class="field"><label for="s-amt">Kwota</label><input class="input" id="s-amt" name="amount" inputmode="decimal" value="${s ? num(s.amount).replace(/ /g, '') : ''}"></div>
       <div class="field"><label for="s-day">Dzień wypłaty</label><input class="input" id="s-day" name="payDay" type="number" min="1" max="31" value="${s?.payDay || 1}"></div>
     </div>
+    <div class="field"><span class="label">Gdy dzień wypłaty wypada w weekend</span><div class="seg" role="group" aria-label="Weekend">${[['earlier', 'Wcześniej'], ['later', 'Później'], ['none', 'Bez zmian']].map(([k, l]) => `<button type="button" data-act="seg-pick" data-name="weekend" data-v="${k}" aria-pressed="${(s?.weekend || 'earlier') === k}">${l}</button>`).join('')}</div><input type="hidden" name="weekend" value="${s?.weekend || 'earlier'}">
+      <span class="note" style="padding-left:4px">Wcześniej = w piątek przed, później = w poniedziałek po. Święta nie są uwzględniane.</span></div>
     ${actions(s ? 'Zapisz' : 'Dodaj', s ? '<button type="button" class="btn block danger" data-act="delete-source" data-id="' + esc(s.id) + '">Usuń</button>' : '')}`, async () => {
     const name = formVal('name').trim(), amount = parseAmount(formVal('amount')), payDay = parseInt(formVal('payDay'), 10);
     if (!name) return sheetError('Wpisz nazwę.');
     if (!(amount > 0)) return sheetError('Wpisz poprawną kwotę.');
     if (!(payDay >= 1 && payDay <= 31)) return sheetError('Dzień wypłaty to liczba od 1 do 31.');
-    await S.saveItem(st.hid, 'sources', s?.id, { name, amount, currency: formVal('currency'), payDay });
+    await S.saveItem(st.hid, 'sources', s?.id, { name, amount, currency: formVal('currency'), payDay, weekend: formVal('weekend') || 'earlier' });
     toast('Zapisano'); sourcesSheet(); runAutoIncome();
   });
 }
@@ -844,7 +856,7 @@ async function runAutoIncome() {
   if (st.ym !== ym || !st.loaded.has('entries') || !st.loaded.has('sources')) return;
   for (const s of st.d.sources) {
     const id = `inc_${ym}_${s.id}`;
-    const day = dueDate(ym, s.payDay);
+    const day = payDate(s, ym);
     if (day > todayIso() || autoIncomeDone.has(id) || st.d.entries.some((e) => e.id === id)) continue;
     autoIncomeDone.add(id);
     try {

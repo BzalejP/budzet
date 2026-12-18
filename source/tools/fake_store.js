@@ -4,7 +4,7 @@ let listeners = {};
 const db = {
   house: { id: 'h1', name: 'Nasz dom', members: [me, 'zona@przyklad.pl'], limits: { Jedzenie: 1800, Rozrywka: 300 } },
   entries: [
-    { id: 'inc_2026-12_s1', kind: 'income', amount: 25000, currency: 'DKK', pln: 14210, rate: 0.5684, date: '2026-12-01', month: '2026-12', note: 'Wypłata', by: 'auto' },
+    { id: 'inc_2026-11_s1', kind: 'income', amount: 25000, currency: 'DKK', pln: 14210, rate: 0.5684, date: '2026-11-13', month: '2026-11', note: 'Wypłata', sourceId: 's1', by: 'auto' },
     { id: 'e1', kind: 'expense', amount: 86.4, currency: 'PLN', pln: 86.4, category: 'Jedzenie', date: '2026-12-04', month: '2026-12', note: 'Biedronka', by: me },
     { id: 'e2', kind: 'expense', amount: 245, currency: 'PLN', pln: 245, category: 'Transport', date: '2026-12-04', month: '2026-12', note: 'Orlen', by: 'zona@przyklad.pl' },
     { id: 'e3', kind: 'expense', amount: 12, currency: 'EUR', pln: 50.9, rate: 4.2417, category: 'Zdrowie', date: '2026-12-03', month: '2026-12', note: 'Apteka', by: 'zona@przyklad.pl' },
@@ -34,7 +34,7 @@ const db = {
     { id: 'y2', name: 'Ubezpieczenie mieszkania', annual: 480, dueMonth: 1 }
   ],
   yearlyPays: [],
-  sources: [{ id: 's1', name: 'Wypłata', amount: 25000, currency: 'DKK', payDay: 1 }]
+  sources: [{ id: 's1', name: 'Wypłata', amount: 25000, currency: 'DKK', payDay: 15, weekend: 'earlier' }]
 };
 window.__db = db;
 let ym = '2026-12';

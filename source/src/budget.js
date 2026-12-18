@@ -104,13 +104,48 @@ export function sortChecklist(lines) {
   return [...lines].sort((a, b) => rank[a.tone] - rank[b.tone] || a.due.localeCompare(b.due) || a.name.localeCompare(b.name, 'pl'));
 }
 
+// ---- salary dates --------------------------------------------------------
+/**
+ * The day pay arrives in month ym. weekend: 'earlier' (Friday before, default), 'later' (Monday after)
+ * or 'none'. Only weekends are moved; public holidays differ by country and are not handled.
+ */
+export function payDate(src, ym) {
+  const iso = dueDate(ym, src.payDay);
+  const d = new Date(iso + 'T00:00:00Z');
+  const wd = d.getUTCDay(); // 0 = Sunday, 6 = Saturday
+  const rule = src.weekend || 'earlier';
+  if (rule === 'none' || (wd !== 0 && wd !== 6)) return iso;
+  const shift = rule === 'later' ? (wd === 6 ? 2 : 1) : (wd === 6 ? -1 : -2);
+  d.setUTCDate(d.getUTCDate() + shift);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Pay still to come this month, counted as expected so the month doesn't look negative before payday.
+ * Only for the current and future months; a past month that never got its pay simply has none.
+ * rates: latest NBP rate per foreign currency; a source without a known rate is left out.
+ */
+export function expectedIncome(sources, entries, ym, today, rates = {}) {
+  if (ym < today.slice(0, 7)) return [];
+  const got = new Set(entries.filter((e) => e.kind === 'income' && e.sourceId).map((e) => e.sourceId));
+  const out = [];
+  for (const src of sources) {
+    if (got.has(src.id)) continue;
+    const rate = src.currency === 'PLN' ? 1 : rates[src.currency];
+    if (!rate) continue;
+    const date = payDate(src, ym);
+    out.push({ id: 'inc_' + src.id, sourceId: src.id, name: src.name, date, currency: src.currency, amount: src.amount, pln: round2(src.amount * rate), days: dayDiff(today, date) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // ---- month summary -----------------------------------------------------
 /**
  * Everything the Start screen needs for one month.
  * entries: that month's entries; fixed: active fixed items; payments: that month's payments;
  * yearly: yearly costs; yearlyPays: their set-aside payments from all months.
  */
-export function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {} }) {
+export function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {}, sources = [], rates = {} }) {
   const payBy = Object.fromEntries(payments.map((p) => [p.fixedId, p]));
   const lines = sortChecklist([
     ...fixed.filter((f) => fixedActiveIn(f, ym)).map((f) => fixedLine(f, payBy[f.id], ym, today)),
@@ -128,7 +163,10 @@ export function monthSummary({ ym, today, entries = [], fixed = [], payments = [
   const yearlyMonthly = round2(yearly.reduce((s, y) => s + y.annual / 12, 0));
 
   const spent = round2(Object.values(byCat).reduce((s, v) => s + v, 0));
-  income = round2(income);
+  const incoming = expectedIncome(sources, entries, ym, today, rates);
+  const incomeExpected = round2(incoming.reduce((a, x) => a + x.pln, 0));
+  const incomeReceived = round2(income);
+  income = round2(income + incomeExpected);
   const cats = Object.entries(byCat)
     .filter(([, v]) => v > 0)
     .sort((a, b) => b[1] - a[1])
@@ -143,7 +181,7 @@ export function monthSummary({ ym, today, entries = [], fixed = [], payments = [
     if (lim > 0 && !byCat[key]) cats.push({ key, value: 0, pct: 0, limit: lim, limitTone: 'ok' });
   }
   return {
-    income, spent, left: round2(income - spent),
+    income, incomeReceived, incomeExpected, incoming, spent, left: round2(income - spent),
     usedPct: income > 0 ? Math.min(spent / income, 1) : (spent > 0 ? 1 : 0),
     cats, lines,
     open: lines.filter((l) => !l.paid && l.tone !== 'rolled').length,

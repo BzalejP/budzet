@@ -82,7 +82,30 @@ function sortChecklist(lines) {
   const rank = { over: 0, soon: 1, later: 2, done: 3, rolled: 4 };
   return [...lines].sort((a, b) => rank[a.tone] - rank[b.tone] || a.due.localeCompare(b.due) || a.name.localeCompare(b.name, "pl"));
 }
-function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {} }) {
+function payDate(src, ym) {
+  const iso = dueDate(ym, src.payDay);
+  const d = /* @__PURE__ */ new Date(iso + "T00:00:00Z");
+  const wd = d.getUTCDay();
+  const rule = src.weekend || "earlier";
+  if (rule === "none" || wd !== 0 && wd !== 6) return iso;
+  const shift = rule === "later" ? wd === 6 ? 2 : 1 : wd === 6 ? -1 : -2;
+  d.setUTCDate(d.getUTCDate() + shift);
+  return d.toISOString().slice(0, 10);
+}
+function expectedIncome(sources, entries, ym, today, rates = {}) {
+  if (ym < today.slice(0, 7)) return [];
+  const got = new Set(entries.filter((e) => e.kind === "income" && e.sourceId).map((e) => e.sourceId));
+  const out = [];
+  for (const src of sources) {
+    if (got.has(src.id)) continue;
+    const rate = src.currency === "PLN" ? 1 : rates[src.currency];
+    if (!rate) continue;
+    const date = payDate(src, ym);
+    out.push({ id: "inc_" + src.id, sourceId: src.id, name: src.name, date, currency: src.currency, amount: src.amount, pln: round2(src.amount * rate), days: dayDiff(today, date) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+function monthSummary({ ym, today, entries = [], fixed = [], payments = [], yearly = [], yearlyPays = [], limits = {}, sources = [], rates = {} }) {
   const payBy = Object.fromEntries(payments.map((p) => [p.fixedId, p]));
   const lines = sortChecklist([
     ...fixed.filter((f) => fixedActiveIn(f, ym)).map((f) => fixedLine(f, payBy[f.id], ym, today)),
@@ -100,7 +123,10 @@ function monthSummary({ ym, today, entries = [], fixed = [], payments = [], year
   for (const l of lines) if (l.amount > 0) add(l.category || "Inne", l.amount);
   const yearlyMonthly = round2(yearly.reduce((s, y) => s + y.annual / 12, 0));
   const spent = round2(Object.values(byCat).reduce((s, v) => s + v, 0));
-  income = round2(income);
+  const incoming = expectedIncome(sources, entries, ym, today, rates);
+  const incomeExpected = round2(incoming.reduce((a, x) => a + x.pln, 0));
+  const incomeReceived = round2(income);
+  income = round2(income + incomeExpected);
   const cats = Object.entries(byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([key, value]) => ({
     key,
     value,
@@ -113,6 +139,9 @@ function monthSummary({ ym, today, entries = [], fixed = [], payments = [], year
   }
   return {
     income,
+    incomeReceived,
+    incomeExpected,
+    incoming,
     spent,
     left: round2(income - spent),
     usedPct: income > 0 ? Math.min(spent / income, 1) : spent > 0 ? 1 : 0,
@@ -209,14 +238,22 @@ async function loadBudget(auth, today) {
   if (!houses.length) return { noHouse: true };
   const h = houses.find((x) => x.id === env.keychain.get("budzet_hid")) || houses[0];
   const parent = `${BASE}/households/${h.id}`;
-  const [entries, payments, fixed, yearly, yearlyPays] = await Promise.all([
+  const [entries, payments, fixed, yearly, yearlyPays, sources] = await Promise.all([
     query(auth, parent, "entries", eq("month", ym)),
     query(auth, parent, "payments", eq("month", ym)),
     query(auth, parent, "fixed"),
     query(auth, parent, "yearly"),
-    query(auth, parent, "yearlyPays")
+    query(auth, parent, "yearlyPays"),
+    query(auth, parent, "sources")
   ]);
-  const s = monthSummary({ ym, today, entries, fixed, payments, yearly, yearlyPays, limits: h.limits || {} });
+  const rates = {};
+  for (const c of [...new Set(sources.map((x) => x.currency).filter((c2) => c2 !== "PLN"))]) {
+    try {
+      rates[c] = (await call(`https://api.nbp.pl/api/exchangerates/rates/a/${c.toLowerCase()}/?format=json`)).rates[0].mid;
+    } catch (e) {
+    }
+  }
+  const s = monthSummary({ ym, today, entries, fixed, payments, yearly, yearlyPays, limits: h.limits || {}, sources, rates });
   return { house: h.name, ym, ...s };
 }
 function viewModel(b, today) {
@@ -228,7 +265,12 @@ function viewModel(b, today) {
     usedPct: b.usedPct,
     sub: `Wydano ${num(b.spent, 0)} z ${num(b.income, 0)} z\u0142`,
     open: due.length,
-    items: due.map((l) => {
+    items: [...b.incoming.map((x) => ({
+      name: x.name,
+      amount: `+${num(x.pln, 0)} z\u0142`,
+      tone: "green",
+      status: x.days === 0 ? "dzi\u015B" : x.days === 1 ? "jutro" : x.days > 1 ? `za ${x.days} dni` : "oczekiwana"
+    })), ...due.map((l) => {
       let status, tone;
       if (l.tone === "over") {
         status = "po terminie";
@@ -241,7 +283,7 @@ function viewModel(b, today) {
         tone = "muted";
       }
       return { name: l.name.replace(/^Odłóż: /, "Od\u0142\xF3\u017C ").replace(/^Cel: /, "Cel "), amount: `${num(l.amount, l.amount % 1 ? 2 : 0)} z\u0142`, status, tone };
-    }),
+    })],
     updated: today
   };
 }
@@ -314,7 +356,7 @@ function draw(vm, family) {
   sub.minimumScaleFactor = 0.7;
   if (family === "small") {
     w.addSpacer();
-    const first = vm.items[0];
+    const first = vm.items.find((i) => i.tone !== "green");
     const t = w.addText(vm.open ? `${vm.open} do zap\u0142aty` : "Wszystko zap\u0142acone");
     t.font = Font.semiboldSystemFont(12);
     t.textColor = vm.open ? P.ink : P.green;
